@@ -125,7 +125,9 @@ def check_dimensions(data, name):
     require(0 < w <= 16384 and 0 < h <= 16384 and w*h <= 35840000, "image dimensions")
 
 
-def inspect(source, project=None, stage=None):
+def inspect(source, project=None, stage=None, *, read_manifest=False):
+    """Return counts or the validated bytes from the exact same input stream."""
+    require(not (read_manifest and stage is not None), "choose read-only or staging mode")
     require(source.is_file() and not source.is_symlink(), "choose a regular file")
     if stage is not None:
         require(project, "--stage requires --project")
@@ -136,7 +138,7 @@ def inspect(source, project=None, stage=None):
         count, references = validate(data, project)
         if stage is not None:
             publish(stage, data, None, [])
-        return count, 0, len(references)
+        return data if read_manifest else (count, 0, len(references))
     require(source.suffix.lower() == ".zip" and source.stat().st_size <= 4*1024*MIB, "choose a JSON or ZIP export")
     with zipfile.ZipFile(source) as bundle:
         names = set()
@@ -166,7 +168,7 @@ def inspect(source, project=None, stage=None):
                     pass  # Streaming to EOF verifies the stored CRC without extracting anything.
         if stage is not None:
             publish(stage, data, bundle, sorted(media))
-        return count, len(media), len(references - names)
+        return data if read_manifest else (count, len(media), len(references - names))
 
 
 def publish(stage, data, bundle, names):
