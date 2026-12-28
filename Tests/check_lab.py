@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Read a completed sample run and verify the persisted files outside Unreal Engine."""
+import argparse
+import csv
+import json
+from pathlib import Path
+import sqlite3
+import struct
+import sys
+import zipfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from Tools import inbox  # noqa: E402
+
+PROJECT = "7bb9bc10f5b74988ab66d86dae40b519"
+
+
+def require(value, reason):
+    if not value:
+        raise ValueError(reason)
+
+
+def check_messages(path, expected):
+    lines = path.read_text(encoding="utf-8-sig").splitlines()
+    failed = [line for line in lines if line.startswith("FAIL ")]
+    require(not failed, "engine reported failed checks")
+    missing = ["PASS "+name for name in expected if "PASS "+name not in lines]
+    require(not missing, "missing engine checks " + ", ".join(missing))
+    return len([l for l in lines if l.startswith("PASS ")])
+
+
+def check_export(directory):
+    archive = directory / "WorldMemo.zip"
+    require(inbox.inspect(archive, PROJECT) == (1, 1, 0), "invalid bundle")
+    with zipfile.ZipFile(archive) as bundle:
+        require(bundle.testzip() is None, "archive CRC")
+        for name in bundle.namelist():
+            require(bundle.read(name) == (directory / name).read_bytes(), "ZIP versus standalone file")
+    manifest = json.loads((directory/"notes.json").read_text(encoding="utf8"))
+    note = manifest["notes"][0]
+    require(note["hasHit"] and note["actor"] and note["asset"] and note["component"], "incomplete shot target")
+    require(note["hasPlayer"] and note["hasCamera"] and note["fov"] > 0, "missing view")
+    require(note["map"] == "/Engine/Maps/Entry" and note["category"] == "Architecture", "unexpected edit")
+    text = (directory/"notes.md").read_text(encoding="utf8")
+    require(all(value in text for value in (note["id"], note["body"], note["actor"],
+            note["build"], note["images"][0], note["steps"],
+            ", ".join(f"{x:.3f}" for x in note["camera"]),
+            ", ".join(f"{x:.3f}" for x in note["hit"]))), "incomplete Markdown")
+    with (directory/"notes.csv").open(encoding="utf8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    require(len(rows) == 1 and rows[0]["body"] == note["body"]
+            and json.loads(rows[0]["recordJson"]) == note, "CSV round trip")
+    return note
+
+
+def check_run(root, reopen):
+    report = root / "record"
+    count = check_messages(report/"result.txt", ["offline host", "shortcut", "Japanese Slate text",
+        "input blocked", "returned", "target", "capture", "edit", "export", "duplicate",
+        "revisit grounded", "unsafe move refused", "guard remote pawn", "camera provenance",
+        "capture failure still saves", "own UI excluded", "leave expanded view",
+        "detach saved", "undo restores attachment", "offset third-person view",
+        "free camera without pawn", "prior UI ownership preserved", "balanced input counters"])
+    if reopen:
+        count += check_messages(root/"reopen"/"result.txt", ["restart"])
+    for title in ("court", "quick", "markers", "notebook", "compare", "expanded"):
+        with (report/(title+".png")).open("rb") as handle:
+            head = handle.read(24)
+        require(head.startswith(b"\x89PNG\r\n\x1a\n") and all(struct.unpack(">II", head[16:24])), "empty screenshot")
+    base = root / "data" / PROJECT
+    exports = list((base/"exports").glob("WorldMemo-*"))
+    require(len(exports)==1, "expected one sample bundle")
+    note = check_export(exports[0])
+    dbfile = (base/"worldmemo.sqlite").resolve(strict=True)
+    for suffix in ("-journal", "-wal"):
+        sidecar = Path(str(dbfile)+suffix)
+        require(not sidecar.exists() or not sidecar.stat().st_size, "active or interrupted store")
+    db = sqlite3.connect(dbfile.as_uri()+"?mode=ro&immutable=1", uri=True)
+    try:
+        db.execute("PRAGMA trusted_schema=OFF")
+        require(db.execute("PRAGMA quick_check").fetchall() == [("ok",)], "integrity")
+        records = db.execute("SELECT payload FROM notes WHERE trash=0").fetchall()
+        require(len(records)==1, "active note count")
+        current = json.loads(records[0][0])
+        require(current["id"] == note["id"] and current["revision"] > note["revision"]
+                and current["body"] == note["body"] and "柱" in current["body"], "revision or Unicode")
+        inbox.validate(json.dumps({"schemaVersion":1, "notes":[current]}).encode(), PROJECT)
+        require(len(current["images"])==2 and current["images"][0]==note["images"][0], "undo media")
+        for name in current["images"]:
+            inbox.check_dimensions((base/name).read_bytes(), name)
+        require((base/note["images"][0]).read_bytes() == (exports[0]/note["images"][0]).read_bytes(), "changed original")
+        trash = [json.loads(row[0]) for row in db.execute("SELECT payload FROM notes WHERE trash=1")]
+        remote = [n for n in trash if n["metadata"].get("worldmemo.previewOf") == note["id"]]
+        require(len(remote)==1 and remote[0]["hasPlayer"] and remote[0]["hasCamera"], "missing source view")
+        require(any(n["body"] == "Fallback no image" and not n["images"] for n in trash), "fallback")
+    finally:
+        db.close()
+    print(f"PASS {count} engine checks, 6 screenshots, SQLite, images, JSON, Markdown, CSV and ZIP")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("run_directory", type=Path, help="the sample Lab/<32-digit run id> folder after exit")
+    parser.add_argument("--without-reopen", action="store_true", help="skip the second process result")
+    args = parser.parse_args()
+    try:
+        check_run(args.run_directory, not args.without_reopen)
+    except (OSError, ValueError, IndexError, KeyError, TypeError, sqlite3.Error, zipfile.BadZipFile) as problem:
+        sys.exit("Lab file check failed: "+str(problem))

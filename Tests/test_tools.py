@@ -7,6 +7,9 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
+import os
+import subprocess
 
 from Tools import issue, migrate
 
@@ -148,6 +151,39 @@ class Issues(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.post(send=True,confirm=change)
         self.assertFalse(self.sent)
+
+    def test_no_inherited_access_token_or_debug_output(self):
+        keys = ("GITHUB_TOKEN", "GH_TOKEN", "GH_DEBUG", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
+        dummy = "marker-for-transport-test-only"
+        log = io.StringIO()
+        with patch.dict(os.environ, dict.fromkeys(keys, dummy)), \
+             patch("Tools.issue.shutil.which", return_value="gh"), \
+             patch("Tools.issue.subprocess.run") as run, redirect_stdout(log):
+            run.return_value = subprocess.CompletedProcess([], 0, json.dumps({"html_url": self.url}).encode())
+            self.assertEqual(issue.submit(self.db, self.uid, self.repo, ["bug"], send=True,
+                confirm=lambda _: "POST " + self.repo + " " + self.uid[:8]), self.url)
+        args, opts = run.call_args
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(args[0][-3:], ["repos/" + self.repo + "/issues", "--input", "-"])
+        self.assertEqual(opts["stderr"], subprocess.DEVNULL)
+        self.assertIs(opts["shell"], False)
+        self.assertFalse(set(keys).intersection(opts["env"]))
+        self.assertNotIn(dummy, str(args) + opts["input"].decode() + log.getvalue())
+        self.assertNotIn(dummy, "\n".join(self.db.iterdump()))
+
+    def test_invalid_response_never_becomes_a_link(self):
+        for destination in ("http://github.com/example/level/issues/1",
+                            "https://github.com/example/other/issues/1", self.url + "?redirect=1"):
+            with self.assertRaises(ValueError):
+                issue.attach(self.db, self.uid, self.repo, destination)
+        with patch("Tools.issue.shutil.which", return_value="gh"), \
+             patch("Tools.issue.subprocess.run", return_value=subprocess.CompletedProcess([], 0, b"{}")):
+            with self.assertRaisesRegex(RuntimeError, "issue marker"):
+                self.post(send=True, transport=issue.api)
+        with self.assertRaises(RuntimeError):
+            self.post(send=True)
+        self.assertFalse(self.sent)
+        self.assertEqual(self.db.execute("SELECT rev FROM notes").fetchone(), (1,))
 
     def test_bad_destination(self):
         self.repo = "../org/repo"

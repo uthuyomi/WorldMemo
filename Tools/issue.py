@@ -20,7 +20,10 @@ def clean(text):
 
 
 def preview(note):
-    title = clean(note["body"]).strip().splitlines()[0][:110]
+    lines = clean(note["body"]).strip().splitlines()
+    if not lines:
+        raise ValueError("the note has no text")
+    title = lines[0][:110]
     title = "[WorldMemo] " + title
     picked = {key: note[key] for key in (
         "id", "project", "map", "level", "category", "severity", "status", "tags",
@@ -55,11 +58,17 @@ def api(repo, payload):
                            stderr=subprocess.DEVNULL, shell=False, timeout=45, env=env)
     if reply.returncode != 0:
         raise RuntimeError("request failed; check GitHub for the marker before retrying")
-    return json.loads(reply.stdout)["html_url"]
+    try:
+        result = json.loads(reply.stdout)["html_url"]
+        if not isinstance(result, str):
+            raise TypeError
+        return result
+    except (ValueError, TypeError, KeyError):
+        raise RuntimeError("invalid response; check the issue marker before retrying") from None
 
 
 def attach(db, uid, repo, url):
-    if not re.fullmatch("https://github[.]com/" + re.escape(repo) + "/issues/[1-9][0-9]*", url, re.I):
+    if len(url) > 1024 or not re.fullmatch("https://github[.]com/" + re.escape(repo) + "/issues/[1-9][0-9]*", url, re.I):
         raise ValueError("unexpected issue URL")
     with db:
         db.execute("BEGIN IMMEDIATE")
@@ -76,7 +85,7 @@ def attach(db, uid, repo, url):
 
 
 def submit(db, uid, repo, labels=(), *, send=False, recover=None, retry=False, confirm=input, transport=api):
-    if not re.fullmatch("[0-9a-f]{32}", uid) or not re.fullmatch(r"[\w-]+/[\w.-]+", repo, re.ASCII):
+    if not re.fullmatch("[0-9a-f]{32}", uid) or not re.fullmatch(r"[\w-]{1,100}/[\w.-]{1,100}", repo, re.ASCII):
         raise ValueError("expected a lower-case 32-digit ID and owner/repository")
     if repo.split("/")[1] in (".", "..") or any(not label or clean(label)!=label or not label.isprintable() for label in labels):
         raise ValueError("invalid repository or labels")
