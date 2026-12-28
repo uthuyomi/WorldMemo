@@ -2,6 +2,8 @@
 #include "FieldLabCheck.h"
 #include "Modules/ModuleManager.h"
 #include "Components/DirectionalLightComponent.h"
+#include "Components/ExponentialHeightFogComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -58,6 +60,17 @@ void AFieldLabMode::StartPlay()
     Fill->SetLowerHemisphereColor(FLinearColor(.34f, .33f, .32f));
     Fill->RecaptureSky();
 
+    auto* Haze = W->SpawnActor<AActor>();
+    auto* Fog = NewObject<UExponentialHeightFogComponent>(Haze);
+    Haze->SetRootComponent(Fog);
+    Fog->SetMobility(EComponentMobility::Movable);
+    Fog->RegisterComponent();
+    Fog->SetFogDensity(.047f);
+    Fog->SetFogHeightFalloff(.105f);
+    Fog->SetStartDistance(1350.f);
+    Fog->SetFogInscatteringColor(FLinearColor(.38f,.61f,.76f));
+    Fog->SetFogMaxOpacity(.85f);
+
     // An original sculpture court. All geometry exists only in this play session.
     const FColor Chalk(239,228,204), Sand(204,183,151), Clay(202,81,46), Ink(34,54,67),
         Sea(41,161,173), Grass(63,129,102), Sunlit(158,182,91), Brass(245,176,55);
@@ -90,7 +103,7 @@ void AFieldLabMode::StartPlay()
     Shape(TEXT("Base"), Cylinder, {530,0,24}, {360,360,45}, Ink);
     Shape(TEXT("BaseRim"), Cylinder, {530,0,48}, {320,320,9}, Brass);
     Shape(TEXT("Stone"), Cube, {530,0,176}, {160,164,205}, Clay, {11,36,15});
-    Shape(TEXT("Orb"), Sphere, {520,0,365}, {151,151,151}, Brass);
+    Shape(TEXT("Orb"), Sphere, {520,0,405}, {145,145,145}, Brass);
     for (int Side : {-1,1})
     {
         const double S = double(Side);
@@ -120,6 +133,91 @@ void AFieldLabMode::StartPlay()
         for (int I=0; I<4; ++I)
             Shape(TEXT("Slit"), Cube, {1322,S*920,665.0+I*65}, {15,238,24}, Ink);
     }
+    // Finishing details use instances rather than one actor per trim piece.
+    auto* Ornaments = W->SpawnActor<AActor>();
+    auto* Pivot = NewObject<USceneComponent>(Ornaments);
+    Ornaments->SetRootComponent(Pivot);
+    Pivot->RegisterComponent();
+    TMap<FColor,UInstancedStaticMeshComponent*> Batches;
+    auto Inlay = [&](FVector P, FVector Size, FColor Color, FRotator R=FRotator::ZeroRotator)
+    {
+        auto*& Batch = Batches.FindOrAdd(Color);
+        if (!Batch)
+        {
+            Batch = NewObject<UInstancedStaticMeshComponent>(Ornaments);
+            Batch->SetMobility(EComponentMobility::Movable);
+            Batch->SetupAttachment(Pivot);
+            Batch->SetStaticMesh(Cube);
+            auto* Material = UMaterialInstanceDynamic::Create(Paint,Ornaments);
+            Material->SetVectorParameterValue(TEXT("Color"),FLinearColor::FromSRGBColor(Color));
+            Batch->SetMaterial(0,Material);
+            Batch->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            Batch->SetCanEverAffectNavigation(false);
+            Batch->RegisterComponent();
+        }
+        Batch->AddInstance(FTransform(R,P,Size/100.0));
+    };
+    const FColor Ochre(220,137,45), Pine(15,87,88), Pale(247,213,152);
+    // A sun dial with two sweeping inlaid curves behind the central sculpture.
+    for (int I=-24;I<=24;++I)
+    {
+        const double Angle=I*6., A=FMath::DegreesToRadians(Angle);
+        const FVector Out(0,FMath::Sin(A),FMath::Cos(A));
+        const FRotator R(0,0,Angle);
+        Inlay(FVector(690,0,299)+Out*236.,{23,26,21},Pine,R);
+        Inlay(FVector(676,0,299)+Out*240.,{7,26.5,6.5},Brass,R);
+        Inlay(FVector(677,0,299)+Out*226.,{5,24.5,4.5},Chalk,R);
+        if (I%3==0) Inlay(FVector(689,0,299)+Out*268.,{18,9,I%6==0?40.:21.},Ochre,R);
+    }
+    for (int Side : {-1,1})
+    {
+        const double S=double(Side);
+        Inlay({690,139*S,55},{32,22,111},Pine);
+        Inlay({678,139*S,55},{11,8,111},Brass);
+        Inlay({-790,245*S,2.6},{1610,13,.8},Pine);
+        Inlay({-790,229*S,2.6},{1610,5,.8},Ochre);
+        Inlay({-790,266*S,2.6},{1610,5,.8},Brass);
+        for(int I=0;I<10;++I)
+        {
+            const double X=-1380.+I*150.;
+            Inlay({X,192*S,2.65},{19,19,1.},Ochre,{0,45,0});
+            Inlay({X,192*S,3.2},{9,9,.5},Pine,{0,45,0});
+        }
+        for(int I=0;I<6;++I)
+        {
+            const double X=-680.+I*390, Y=S*(570.+(I%2)*52.);
+            Shape(TEXT("Rim"), Cylinder,{X,Y,71.},{148,148,9},Ochre);
+            Shape(TEXT("Soil"), Cylinder,{X,Y,78.},{139,139,5},Grass);
+            Shape(TEXT("Bough"), Sphere,{X+37,Y-22*S,244.+I*9},{111,108,158},I%2 ? Sunlit : Grass,{8,0,-17*S});
+            Inlay({X+32,Y-24*S,158.},{11,12,147},Clay,{19,0,0});
+        }
+        for(int I=0;I<8;++I)
+        {
+            const double X=-450.+I*265;
+            Inlay({X,S*790,62},{87,98,15},Pine);
+            Inlay({X,S*790,75},{71,84,9},Brass);
+            Inlay({X,S*790,500},{88,101,37},Pine);
+            Inlay({X,S*790,478},{82,96,10},Ochre);
+            Inlay({X-30,S*790,269},{3,18,365},Pale);
+            Inlay({X-31,S*790,417},{4,12,12},Pine,{0,0,45});
+        }
+        Inlay({480,S*668,543},{2042,8,11},Brass);
+        Inlay({480,S*667,569},{2042,8,8},Pine);
+        for(int I=0;I<38;++I) Inlay({-515.+I*54,S*666,542},{8,9,12},Pine);
+        // Recessed stripes and a stepped roof on the far towers.
+        Inlay({1550,S*920,996},{505,482,26},Pine);
+        Inlay({1550,S*920,1019},{421,412,19},Ochre);
+        Inlay({1550,S*920,1040},{373,371,28},Chalk);
+        Inlay({1550,S*920,1066},{310,321,36},Pine);
+        Inlay({1550,S*920,1146},{24,24,158},Brass);
+        for (int I=0;I<9;++I) Inlay({1323,S*920+(I-4)*31,361},{9,12,486},Pine);
+        for(int I=0;I<6;++I)
+        {
+            double X=-1450.+I*230.;
+            Inlay({X,S*255.,43},{10,8,42},Pale);
+            if (I<5) Inlay({X+115,S*269.,54},{230,4,4},Brass);
+        }
+    }
     FRandomStream Random(2311);
     for (int I=0; I<32; ++I)
     {
@@ -128,8 +226,13 @@ void AFieldLabMode::StartPlay()
             {1300,900,Random.FRandRange(1400.f,3500.f)}, I%2 ? Grass : Ink,
             {Random.FRandRange(-15.f,15.f),21,Random.FRandRange(-26.f,26.f)});
     }
+    for (int I=0; I<14; ++I)
+    {
+        const double Y = (I-7.0)*1430;
+        Shape(TEXT("Range"),Cube,{Random.FRandRange(9150.f,11350.f),Y,-1650},
+            {2750,3130,Random.FRandRange(5800.f,9900.f)},FColor(113,151,161),
+            {Random.FRandRange(-17.f,19.f),17,Random.FRandRange(-31.f,37.f)});
+    }
     Super::StartPlay();
-#if !UE_BUILD_SHIPPING
     RunFieldLabChecks(W);
-#endif
 }

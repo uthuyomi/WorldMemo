@@ -10,6 +10,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "Framework/Application/SlateApplication.h"
+#include "Layout/WidgetPath.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/Pawn.h"
 #include "GeneralProjectSettings.h"
@@ -93,6 +94,9 @@ void FMemoCapture::Unhook()
 {
     if (Handle.IsValid()) UGameViewportClient::OnScreenshotCaptured().Remove(Handle);
     Handle.Reset();
+    if (!Path.IsEmpty() && FScreenshotRequest::IsScreenshotRequested()
+        && FScreenshotRequest::GetFilename()==Path) FScreenshotRequest::Reset();
+    Path.Reset();
 }
 void FMemoCapture::Cancel()
 {
@@ -109,6 +113,9 @@ void FMemoCapture::Begin(UGameViewportClient* Client, bool bEnabled, TFunction<v
     Viewport = Client;
     bReceived = !bEnabled;
     bWithUI = bEnabled && GetDefault<UWorldMemoSettings>()->bIncludeUI;
+    // A UI screenshot reads the composited viewport. Let a full frame pass
+    // after hiding our own notebook or pins, including requests from Tick.
+    FirstCleanFrame = GFrameCounter + 2;
     Present = MoveTemp(Show);
     Deadline = FPlatformTime::Seconds() + 1.5;
     Timer = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateSP(this, &FMemoCapture::Tick));
@@ -167,12 +174,15 @@ void FMemoCapture::Compress(int32 W, int32 H, TArray<FColor> Pixels)
 
 bool FMemoCapture::Tick(float)
 {
-    if (bWithUI && !bReceived && Viewport.IsValid())
+    if (bWithUI && !bReceived && Viewport.IsValid() && FSlateApplication::IsInitialized()
+        && GFrameCounter >= FirstCleanFrame)
     {
+        FWidgetPath VisiblePath;
         TArray<FColor> Pixels;
         FIntVector Size(0);
         auto Widget = Viewport->GetGameViewportWidget();
-        if (Widget && FSlateApplication::Get().TakeScreenshot(Widget.ToSharedRef(), Pixels, Size)
+        if (Widget && FSlateApplication::Get().GeneratePathToWidgetUnchecked(Widget.ToSharedRef(),VisiblePath)
+            && FSlateApplication::Get().TakeScreenshot(Widget.ToSharedRef(), Pixels, Size)
             && Size.X > 0 && Size.Y > 0 && int64(Size.X)*Size.Y == Pixels.Num() && Pixels.Num() <= 35840000)
             Compress(Size.X, Size.Y, MoveTemp(Pixels));
         else bReceived = Photo->bFailed = true;

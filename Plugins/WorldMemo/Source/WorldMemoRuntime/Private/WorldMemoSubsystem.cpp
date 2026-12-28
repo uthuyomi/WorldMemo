@@ -33,6 +33,13 @@ public:
     EMouseLockMode Lock = EMouseLockMode::DoNotLock;
 
     APlayerController* PC() const { return User.IsValid() ? User->PlayerController.Get() : nullptr; }
+    FWorldMemo Snapshot() const
+    {
+        auto* P = PC();
+        FWorldMemo Result = FMemoCapture::Snapshot(P);
+        Travel->DescribePreview(P,Result);
+        return Result;
+    }
     UGameViewportClient* VP() const
     {
         auto* P = PC();
@@ -161,11 +168,7 @@ public:
                 MemoTasks::Run([N, Ok, Photo, Loc=FMemoLocation::Current()]()
                 {
                     FWorldMemoStore Db;
-                    if (Loc.Connect(Db) && Db.SaveImage(Photo->Relative, Photo->Bytes))
-                    {
-                        N->Images.Add(Photo->Relative);
-                        *Ok = Db.Put(*N);
-                    }
+                    *Ok = Loc.Connect(Db) && Db.PutWithImage(*N,Photo->Relative,Photo->Bytes);
                 }, [Weak, N, Ok, Done]()
                 {
                     if (auto Host = Weak.Pin())
@@ -187,7 +190,12 @@ public:
         A.Saved = [Weak](const FWorldMemo& N){ if (auto S = Weak.Pin()) S->Saved(N); };
         A.Locate = [Weak](const FWorldMemo& N)
         {
-            if (auto S = Weak.Pin(); S && S->Owner.IsValid() && S->Owner->NavigateToMemo(N.Id)) S->Close();
+            if (auto S = Weak.Pin(); S && S->Owner.IsValid() && S->Owner->NavigateToMemo(N.Id))
+            {
+                S->Close();
+                return true;
+            }
+            return false;
         };
         if (GetDefault<UWorldMemoSettings>()->bAllowTravel && !UE_BUILD_SHIPPING && PC() && PC()->GetNetMode() == NM_Standalone)
         {
@@ -254,7 +262,7 @@ public:
         if (P->PlayerInput) P->PlayerInput->FlushPressedKeys();
         if (Markers) Markers->SetVisibility(EVisibility::Collapsed);
         FWorldMemo Draft;
-        if (bQuick) Draft = FMemoCapture::Snapshot(P);
+        if (bQuick) Draft = Snapshot();
         bPaused = Settings->bPauseWhileWriting && P->GetNetMode() == NM_Standalone
             && !UGameplayStatics::IsGamePaused(P) && P->SetPause(true);
         Capture->Begin(V, bQuick && Settings->bAutoCapture, [Weak = AsWeak(), Draft, bQuick, Id]()
@@ -311,11 +319,12 @@ bool UWorldMemoSubsystem::OpenQuickMemo() { return Session && Session->Open(true
 bool UWorldMemoSubsystem::OpenNotebook() { return Session && Session->Open(false); }
 void UWorldMemoSubsystem::CloseNotebook() { if (Session) Session->Close(); }
 bool UWorldMemoSubsystem::IsNotebookOpen() const { return Session && Session->bBusy; }
+bool UWorldMemoSubsystem::IsNotebookReady() const { return Session && WorldMemoWidgets::IsPresented(Session->Panel); }
 void UWorldMemoSubsystem::SetShortcutsEnabled(bool Enabled) { if (Session) Session->bShortcuts = Enabled; }
 
 FWorldMemo UWorldMemoSubsystem::Snapshot() const
 {
-    return Session && GetDefault<UWorldMemoSettings>()->Active() ? FMemoCapture::Snapshot(Session->PC()) : FWorldMemo();
+    return Session && GetDefault<UWorldMemoSettings>()->Active() ? Session->Snapshot() : FWorldMemo();
 }
 
 bool UWorldMemoSubsystem::SaveMemo(FWorldMemo& Note)
@@ -375,7 +384,7 @@ bool UWorldMemoSubsystem::InspectMarker()
 bool UWorldMemoSubsystem::NavigateToMemo(const FString& Id)
 {
     FWorldMemo N;
-    if (!Session || !ReadMemo(Id,N) || (!N.bHasPlayer && !N.bHasCamera) || !Session->PC()) return false;
+    if (!Session || !ReadMemo(Id,N) || !N.HasInspectionOrigin() || !Session->PC()) return false;
     auto* W = Session->PC()->GetWorld();
     if (N.Map != FMemoCapture::Package(W,W) || !Session->UpdateMarkers()) return false;
     Session->Markers->Guide(&N);

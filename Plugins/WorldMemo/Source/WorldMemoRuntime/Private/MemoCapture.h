@@ -39,6 +39,7 @@ private:
     double Deadline = 0;
     bool bReceived = false;
     bool bWithUI = false;
+    uint64 FirstCleanFrame = 0;
     TWeakObjectPtr<UGameViewportClient> Viewport;
     TFunction<void()> Present;
 };

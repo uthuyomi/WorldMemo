@@ -38,19 +38,23 @@ TSharedRef<SWidget> SMemoPanel::Pick(const TArray<FString>& Values, const FStrin
 {
     TArray<FString> Options = Values;
     if (!All.IsEmpty()) Options.Insert(FString(), 0);
+    const bool bFiltering = !All.IsEmpty() || Values == WorldMemoNotebook::Orders;
     auto Title = Text(Value.IsEmpty() ? All : WorldMemoWidgets::Label(Value),10,Primary,true);
+    Title->SetToolTipText(Title->GetText());
     return SNew(SComboButton).ButtonStyle(&ButtonStyle).ContentPadding(FMargin(9,7)).ForegroundColor(Primary)
-        .OnGetMenuContent_Lambda([this, Options, Title, Changed, All]()
+        .OnGetMenuContent_Lambda([this, Options, Title, Changed, All, bFiltering]()
         {
             auto Menu = SNew(SScrollBox);
             for (const auto& Item : Options)
             {
                 const FString Word = Item.IsEmpty() ? All : WorldMemoWidgets::Label(Item);
                 Menu->AddSlot().Padding(0,1)
-                    [Button(Word, [Changed,Title,Item,Word]()
+                    [Button(Word, [this,Changed,Title,Item,Word,bFiltering]()
                     {
                         FSlateApplication::Get().DismissAllMenus();
+                        if (bFiltering && !CanLeave()) return;
                         Title->SetText(FText::FromString(Word));
+                        Title->SetToolTipText(Title->GetText());
                         Changed(Item);
                     })];
             }
@@ -93,8 +97,7 @@ TSharedRef<SWidget> SMemoPanel::Notebook()
             + SHorizontalBox::Slot().FillWidth(.52f).Padding(0,0,6,0)
             [Pick(States,{},[this](FString V){ Filter.Status=V; ApplyFilter(); },L(TEXT("All states"),TEXT("全ステータス")))]
             + SHorizontalBox::Slot().FillWidth(.54f).Padding(0,0,6,0)
-            [Pick({Actions.Map ? Actions.Map() : FString()}, {}, [this](FString V){ Filter.Map=V; ApplyFilter(); },
-                L(TEXT("All maps"),TEXT("全マップ")))]
+            [SAssignNew(MapFilter,SBox)]
             + SHorizontalBox::Slot().FillWidth(.46f)
             [Pick(Orders,Orders[0],[this](FString V)
                 { Filter.Order = EWorldMemoOrder(Orders.IndexOfByKey(V)); ApplyFilter(); })] ]
@@ -158,22 +161,69 @@ void SMemoPanel::UpdateCount()
 
 void SMemoPanel::Load(const FString& Keep)
 {
-    FWorldMemoStore Db;
-    Filter.Origin = Actions.Origin ? Actions.Origin() : FVector::ZeroVector;
-    if (!Db.OpenDefault() || !Db.Query(Filter,Page,PageCount))
+    struct FPage
     {
-        Message(L(TEXT("Cannot open notebook · "),TEXT("一覧を取得できません · ")) + Db.Error(),true);
-        return;
-    }
-    if (Filter.Offset && Page.IsEmpty()) {Filter.Offset = 0; Load(); return;}
+        TArray<FWorldMemo> Rows;
+        TArray<FString> Maps;
+        FWorldMemo Chosen;
+        int32 Total = 0;
+        FString Error;
+        bool bOk = false;
+    };
+    bLoading = true;
+    bPresented = false;
+    const int32 Ticket = ++Generation;
+    Rows->SetEnabled(false);
+    Detail->SetEnabled(false);
+    Matches->SetText(FText::FromString(L(TEXT("Loading…"),TEXT("読込中…"))));
+    Filter.Origin = Actions.Origin ? Actions.Origin() : FVector::ZeroVector;
+    auto Result = MakeShared<FPage>();
+    MemoTasks::Run([Result,Keep,Q=Filter,Loc=FMemoLocation::Current()]()
+    {
+        FWorldMemoStore Db;
+        if (!Loc.Connect(Db) || !Db.Query(Q,Result->Rows,Result->Total) || !Db.ListMaps(Result->Maps))
+        {
+            Result->Error = Db.Error();
+            return;
+        }
+        const bool Found = !Keep.IsEmpty() && Db.Find(Keep,Result->Chosen,Q.bTrash);
+        if (!Found && !Result->Rows.IsEmpty()) Result->Chosen = Result->Rows[0];
+        Result->bOk = true;
+    },[Weak=SharedThis(this).ToWeakPtr(),Result,Ticket]()
+    {
+        auto S = Weak.Pin();
+        if (!S || S->Generation != Ticket) return;
+        S->bLoading = false;
+        S->Rows->SetEnabled(true);
+        S->Detail->SetEnabled(true);
+        if (!Result->bOk)
+        {
+            S->Matches->SetText(FText::FromString(S->L(TEXT("Unavailable"),TEXT("取得失敗"))));
+            if (Result->Error == TEXT("recovery-required"))
+                S->Message(S->L(TEXT("Journal present. Close the game and use Tools/recover.py."),
+                    TEXT("未処理のジャーナルがあります。終了後に Tools/recover.py で復旧してください。")),true);
+            else S->Message(S->L(TEXT("Cannot open notebook · "),TEXT("一覧を取得できません · "))+Result->Error,true);
+            return;
+        }
+        S->Page = MoveTemp(Result->Rows);
+        S->PageCount = Result->Total;
+        if (S->Filter.Offset && S->Page.IsEmpty()) { S->Filter.Offset = 0; S->Load(); return; }
+        S->DisplayPage(MoveTemp(Result->Chosen), MoveTemp(Result->Maps));
+    });
+}
+
+void SMemoPanel::DisplayPage(FWorldMemo Chosen, TArray<FString> Maps)
+{
+    const FString ThisMap = Actions.Map ? Actions.Map() : FString();
+    if (!ThisMap.IsEmpty()) Maps.AddUnique(ThisMap);
+    if (!Filter.Map.IsEmpty()) Maps.AddUnique(Filter.Map);
+    MapFilter->SetContent(Pick(Maps, Filter.Map, [this](FString V){Filter.Map=V;ApplyFilter();},
+        L(TEXT("All maps"),TEXT("全マップ"))));
     FString Title = Filter.bTrash ? L(TEXT("Trash"),TEXT("ごみ箱")) : L(TEXT("Notebook"),TEXT("メモ一覧"));
     Matches->SetText(FText::FromString(Title + TEXT("   /   ") + FString::FromInt(PageCount)));
     UpdateCount();
     Rows->ClearChildren();
     Rows->ScrollToStart();
-    FWorldMemo Chosen;
-    const bool Found = !Keep.IsEmpty() && Db.Find(Keep,Chosen,Filter.bTrash);
-    if (!Found && !Page.IsEmpty()) Chosen = Page[0];
     for (const auto& N : Page)
     {
         FString Heading = N.Body.Left(100).Replace(TEXT("\n"),TEXT(" ")).Replace(TEXT("\r"),TEXT(""));
@@ -207,6 +257,7 @@ void SMemoPanel::OpenDetail(FWorldMemo N)
     ++Generation;
     Body.Reset();
     Preview.Reset();
+    PendingImages.Reset();
     if (Current.Id.IsEmpty())
     {
         Detail->SetContent(SNew(SBorder).BorderImage(&Round).BorderBackgroundColor(Mid)
@@ -226,23 +277,32 @@ void SMemoPanel::OpenDetail(FWorldMemo N)
         Add(L(TEXT("Save"),TEXT("保存")), [this](){ Save(); },true);
         if (Actions.Locate) Add(Actions.bEditor ? L(TEXT("Focus viewport"),TEXT("現地を表示")) : L(TEXT("Guide"),TEXT("案内")), [this]()
         {
-            if (CanLeave() && Actions.Map && Current.Map == Actions.Map()) Actions.Locate(Current);
-            else if (!bDirty) Message(L(TEXT("Open the recorded map first"),TEXT("記録先のマップを開いてください")),true);
+            if (!CanLeave()) return;
+            if (!Actions.Map || Current.Map != Actions.Map())
+                Message(L(TEXT("Open the recorded map first"),TEXT("記録先のマップを開いてください")),true);
+            else if (!Actions.Locate(Current))
+                Message(L(TEXT("This view or location is unavailable"),TEXT("視点または位置を確認できません")),true);
         });
         if (Actions.Travel)
         {
             for (bool View : {false,true})
+            {
+                if (View ? !Note.bHasCamera : !Note.CanUsePlayerPosition()) continue;
                 Add(View ? L(TEXT("Camera"),TEXT("視点")) : L(TEXT("Go"),TEXT("移動")), [this,View]()
                 {
                     if (CanLeave() && !Actions.Travel(Current,View)) Message(L(TEXT("Travel unavailable"),TEXT("移動条件を満たしません")),true);
                 });
+            }
         }
         if (Actions.EndView) Add(L(TEXT("Reset view"),TEXT("案内解除")), [this](){Actions.EndView();});
         Add(L(TEXT("Undo edit"),TEXT("編集を戻す")), [this](){ Mutate(true); });
     }
     Add(Filter.bTrash ? L(TEXT("Restore"),TEXT("復元")) : L(TEXT("Delete"),TEXT("削除")), [this](){Mutate(false);});
-    const FString Place = FString::Printf(TEXT("%s    /    %.1f m    /    %s"), *Note.MapName,
-        FVector::Dist(Filter.Origin,Note.bHasPlayer?Note.Player:Note.Camera)*.01, *Date(Note.CreatedUtc));
+    const bool bSameMap = Actions.Map && Note.Map == Actions.Map();
+    const FString Distance = Note.HasInspectionOrigin() && bSameMap
+        ? FString::Printf(TEXT("%.1f m"),FVector::Dist(Filter.Origin,Note.InspectionOrigin())*.01) : TEXT("—");
+    FString Place = FString::Printf(TEXT("%s    /    %s    /    %s"), *Note.MapName,*Distance,*Date(Note.CreatedUtc));
+    if (Note.IsPreviewRecord()) Place += L(TEXT("    /    Camera preview"),TEXT("    /    視点再現中の記録"));
     Area->AddSlot().AutoHeight().Padding(0,0,0,8)[Text(Place,10,Muted,true)];
     Area->AddSlot().AutoHeight()[Editor(74)];
     Body->SetIsReadOnly(Filter.bTrash);
@@ -269,9 +329,11 @@ void SMemoPanel::OpenDetail(FWorldMemo N)
     Options->SetEnabled(!Filter.bTrash);
     Area->AddSlot().AutoHeight()[Options];
     Area->AddSlot().AutoHeight().Padding(0,10,0,4)[SAssignNew(Preview,SBox)];
-    const auto Position = Note.bHasPlayer ? Note.Player : Note.Camera;
-    FString Technical = FString::Printf(TEXT("XYZ   %.1f   %.1f   %.1f cm     /     FOV  %.1f°\n%s\n%s\n%s"),
-        Position.X,Position.Y,Position.Z,Note.Fov,*Note.Actor,*Note.Asset,*Note.Build);
+    const auto Position = Note.InspectionOrigin();
+    FString Technical = Note.HasInspectionOrigin()
+        ? FString::Printf(TEXT("XYZ   %.1f   %.1f   %.1f cm     /     FOV  %.1f°"),Position.X,Position.Y,Position.Z,Note.Fov)
+        : L(TEXT("No recorded position"),TEXT("位置情報なし"));
+    Technical += FString::Printf(TEXT("\n%s\n%s\n%s"),*Note.Actor,*Note.Asset,*Note.Build);
     if (!Note.IssueUrl.IsEmpty()) Technical += TEXT("\n")+Note.IssueUrl;
     Area->AddSlot().AutoHeight().Padding(0,7)
         [SNew(STextBlock).Font(Font(9)).ColorAndOpacity(Muted).Text(FText::FromString(Technical))
@@ -314,7 +376,7 @@ void SMemoPanel::Attach()
 
 void SMemoPanel::Export()
 {
-    if (bDirty || (Selected.IsEmpty() && Current.Id.IsEmpty())) { Message(L(TEXT("Save or select first"),TEXT("先に保存または選択してください")),true);return; }
+    if (bLoading || bDirty || (Selected.IsEmpty() && Current.Id.IsEmpty())) { Message(L(TEXT("Save or select first"),TEXT("先に保存または選択してください")),true);return; }
     TArray<FString> Ids = Selected.Array();
     if (Ids.IsEmpty()) Ids.Add(Current.Id);
     bWorking = true;

@@ -26,9 +26,12 @@ public:
     bool Put(FWorldMemo& Note);
     bool Find(const FString& Id, FWorldMemo& Note, bool bTrash = false);
     bool Query(const FWorldMemoQuery& Filter, TArray<FWorldMemo>& Out, int32& Total);
+    bool ListMaps(TArray<FString>& Maps);
     bool Trash(const FWorldMemo& Note, bool bRestore = false);
     bool Undo(const FWorldMemo& Note);
     bool Backup(FString& File);
+    /** Commit an image reference and the edited note together. No change to Note on failure. */
+    bool PutWithImage(FWorldMemo& Note, const FString& Relative, const TArray64<uint8>& Bytes);
     bool SaveImage(const FString& Relative, const TArray64<uint8>& Bytes);
     bool Import(const FString& File, int32& Added, int32& Duplicates);
     bool Export(const TArray<FWorldMemo>& Notes, FString& Directory);
@@ -36,5 +39,6 @@ public:
     FString Error() const;
 
 private:
+    bool WriteImage(const FString& Relative, const TArray64<uint8>& Bytes, FWorldMemo* Note);
     TUniquePtr<FImpl> Impl;
 };

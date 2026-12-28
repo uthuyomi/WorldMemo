@@ -110,8 +110,16 @@ bool FWorldMemoStore::Open(const FString& Directory, const FString& Project, int
     auto& I = *Impl;
     FScopeLock Guard(&I.Shared.Gate);
     I.Quota = int64(FMath::Clamp(QuotaMiB, 8, 65536)) * 1024 * 1024;
-    if (!I.DB.IsValid() && (!IFileManager::Get().MakeDirectory(*I.Path, true)
-        || !I.DB.Open(*(I.Path / TEXT("worldmemo.sqlite"))))) return I.Fail(TEXT("open"));
+    if (!I.DB.IsValid())
+    {
+        auto& FS = IFileManager::Get();
+        const FString File = I.Path / TEXT("worldmemo.sqlite");
+        // SQLiteCore's virtual file system can skip hot-journal recovery.
+        // Preserve every byte of an interrupted store for an offline recovery copy.
+        if (FS.FileSize(*(File+TEXT("-journal"))) > 0 || FS.FileSize(*(File+TEXT("-wal"))) > 0)
+            return I.Fail(TEXT("recovery-required"));
+        if (!FS.MakeDirectory(*I.Path,true) || !I.DB.Open(*File)) return I.Fail(TEXT("open"));
+    }
     int32 Version = -1;
     if (!I.Sql(TEXT("PRAGMA busy_timeout=750")) || !I.Sql(TEXT("PRAGMA trusted_schema=OFF"))
         || !I.Sql(TEXT("PRAGMA synchronous=FULL")) || !I.DB.GetUserVersion(Version)
@@ -172,6 +180,18 @@ bool FWorldMemoStore::FImpl::Write(FWorldMemo& N, bool bImport)
     else N.Revision = FMath::Max(1, Previous);
     FWorldMemo Checked;
     if (!WorldMemoJson::Read(WorldMemoJson::Write(N), Checked)) return Fail(TEXT("invalid"));
+    // Migrated or explicitly staged files may predate the first engine connection.
+    // Do not resolve a path supplied by an import until the record has passed validation.
+    for (const FString& Image : N.Images)
+    {
+        const int64 Length = IFileManager::Get().FileSize(*(Path / Image));
+        if (Length < 0) continue;
+        if (Length > 32*1024*1024) return Fail(TEXT("image"));
+        FSQLitePreparedStatement Media(DB, TEXT("INSERT INTO media(path,bytes) VALUES(?,?) "
+            "ON CONFLICT(path) DO UPDATE SET bytes=excluded.bytes WHERE bytes<>excluded.bytes"));
+        if (!Media.SetBindingValueByIndex(1,Image) || !Media.SetBindingValueByIndex(2,Length)
+            || !Media.Execute()) return Fail(TEXT("media"));
+    }
     const FString Payload = FWorldMemoStore::Encode(N);
     if (Payload.IsEmpty() || Payload.Len() > 524288) return Fail(TEXT("invalid"));
     const bool bUpdate = !bImport && Previous > 0;
@@ -181,7 +201,7 @@ bool FWorldMemoStore::FImpl::Write(FWorldMemo& N, bool bImport)
         : TEXT("INSERT INTO notes(rev,payload,created,updated,category,status,tags,map,severity,x,y,z,search,id) "
             "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
     FSQLitePreparedStatement St(DB, SQL);
-    const FVector P = N.bHasPlayer ? N.Player : N.Camera;
+    const FVector P = N.InspectionOrigin();
     if (!St.SetBindingValueByIndex(1, N.Revision) || !St.SetBindingValueByIndex(2, Payload)
         || !St.SetBindingValueByIndex(3, N.CreatedUtc) || !St.SetBindingValueByIndex(4, N.UpdatedUtc)
         || !St.SetBindingValueByIndex(5, N.Category) || !St.SetBindingValueByIndex(6, N.Status)
@@ -272,6 +292,7 @@ bool FWorldMemoStore::Query(const FWorldMemoQuery& F, TArray<FWorldMemo>& Out, i
     if (!F.Tag.IsEmpty()) Add(TEXT(" AND instr(tags,?)>0"), TEXT("\n") + F.Tag.ToLower() + TEXT("\n"));
     Add(TEXT(" AND map=?"), F.Map);
     Add(TEXT(" AND status=?"), F.Status);
+    if (F.bHideResolved) Where += TEXT(" AND status <> 'Resolved' COLLATE NOCASE");
     auto Bind = [&](FSQLitePreparedStatement& S)
     {
         if (!S.SetBindingValueByIndex(1, int32(F.bTrash))) return false;
@@ -305,6 +326,23 @@ bool FWorldMemoStore::Query(const FWorldMemoQuery& F, TArray<FWorldMemo>& Out, i
     }
 }
 
+bool FWorldMemoStore::ListMaps(TArray<FString>& Maps)
+{
+    Maps.Reset();
+    if (!Impl->bReady) return false;
+    FScopeLock Guard(&Impl->Shared.Gate);
+    FSQLitePreparedStatement Rows(Impl->DB, TEXT("SELECT DISTINCT map FROM notes WHERE map<>'' ORDER BY map"));
+    for (;;)
+    {
+        const auto Result = Rows.Step();
+        if (Result == EMemoStep::Done) return true;
+        FString Name;
+        if (Result != EMemoStep::Row || !Rows.GetColumnValueByIndex(0,Name) || Name.Len() > 1024)
+            return Impl->Fail(TEXT("map"));
+        Maps.Add(MoveTemp(Name));
+    }
+}
+
 bool FWorldMemoStore::Backup(FString& File)
 {
     if (!Impl->bReady) return false;
@@ -319,27 +357,53 @@ bool FWorldMemoStore::Backup(FString& File)
     return Test.Close() && bVerified;
 }
 
+bool FWorldMemoStore::PutWithImage(FWorldMemo& Note, const FString& Relative, const TArray64<uint8>& Bytes)
+{
+    return WriteImage(Relative,Bytes,&Note);
+}
+
 bool FWorldMemoStore::SaveImage(const FString& Relative, const TArray64<uint8>& Bytes)
 {
+    return WriteImage(Relative,Bytes,nullptr);
+}
+
+bool FWorldMemoStore::WriteImage(const FString& Relative, const TArray64<uint8>& Bytes, FWorldMemo* Note)
+{
     auto& I = *Impl;
+    I.Message.Reset();
     if (!I.bReady || !ValidImage(Relative) || Bytes.Num() < 16 || Bytes.Num() > 32*1024*1024) return false;
     auto& FS = IFileManager::Get();
     const FString Target = I.Path / Relative;
     const FString Stage = Target + TEXT(".") + NewId() + TEXT(".part");
     if (!FS.MakeDirectory(*FPaths::GetPath(Target), true) || FS.FileExists(*Target)
         || !WorldMemoStorage::DiskRoom(I.Path, Bytes.Num())) return false;
-    FScopeLock Guard(&I.Shared.Gate);
-    bool bMoved = false;
-    bool bOk = FFileHelper::SaveArrayToFile(Bytes, *Stage, &FS, FILEWRITE_NoReplaceExisting)
-        && FS.FileSize(*Stage) == Bytes.Num() && I.Sql(TEXT("BEGIN IMMEDIATE"));
-    if (bOk)
+    if (!FFileHelper::SaveArrayToFile(Bytes,*Stage,&FS,FILEWRITE_NoReplaceExisting)
+        || FS.FileSize(*Stage) != Bytes.Num())
     {
-        FSQLitePreparedStatement Row(I.DB, TEXT("INSERT INTO media(path,bytes) VALUES(?,?)"));
-        bOk = Row.SetBindingValueByIndex(1, Relative) && Row.SetBindingValueByIndex(2, int64(Bytes.Num()))
-            && Row.Execute() && I.HasRoom(0);
-        if (bOk) bMoved = FS.Move(*Target, *Stage, false, false, false, true);
-        bOk = I.Finish(bMoved);
+        FS.Delete(*Stage, false, false, true);
+        return I.Fail(TEXT("image"));
     }
-    if (!bOk) FS.Delete(bMoved ? *Target : *Stage, false, false, true);
-    return bOk;
+    FWorldMemo Changed;
+    if (Note)
+    {
+        Changed = *Note;
+        Changed.Images.AddUnique(Relative);
+    }
+    FScopeLock Guard(&I.Shared.Gate);
+    bool bMoved = false, bCommitted = false;
+    if (I.Sql(TEXT("BEGIN IMMEDIATE")))
+    {
+        FSQLitePreparedStatement Row(I.DB,TEXT("INSERT INTO media(path,bytes) VALUES(?,?)"));
+        const bool bValid = !FS.FileExists(*Target) && Row.SetBindingValueByIndex(1,Relative)
+            && Row.SetBindingValueByIndex(2,int64(Bytes.Num())) && Row.Execute()
+            && (!Note || I.Write(Changed,false)) && I.HasRoom(0);
+        // Publish the immutable file first. An abrupt exit may leave an orphan, but
+        // a committed note never points to a partially written capture.
+        if (bValid) bMoved = FS.Move(*Target,*Stage,false,false,false,true);
+        bCommitted = I.Finish(bMoved);
+    }
+    else I.Fail(TEXT("busy"));
+    if (!bCommitted) FS.Delete(bMoved ? *Target : *Stage,false,false,true);
+    else if (Note) *Note = MoveTemp(Changed);
+    return bCommitted;
 }

@@ -15,6 +15,12 @@
 
 FMemoTravel::~FMemoTravel() { Stop(); }
 
+void FMemoTravel::DescribePreview(APlayerController* Controller, FWorldMemo& Out) const
+{
+    if (Controller && PC.Get()==Controller && Preview.IsValid() && Controller->GetViewTarget()==Preview.Get())
+        Out.Metadata.Add(TEXT("worldmemo.previewOf"), Note.Id);
+}
+
 bool FMemoTravel::Allowed() const
 {
 #if UE_BUILD_SHIPPING
@@ -40,13 +46,13 @@ const UObject* FMemoTravel::GetStreamingSourceOwner() const { return PC.Get(); }
 
 bool FMemoTravel::Start(APlayerController* Controller, const FWorldMemo& Memo, bool bViewOnly, TFunction<void(bool,FString)> Result)
 {
-    if (!Controller || Timer.IsValid()) return false;
+    if (!Controller || Timer.IsValid() || (bViewOnly ? !Memo.bHasCamera : !Memo.CanUsePlayerPosition())) return false;
     Stop();
     PC = Controller;
     World = Controller->GetWorld();
     Note = Memo;
     bCamera = bViewOnly;
-    if (!Allowed() || (bCamera ? !Note.bHasCamera : !Note.bHasPlayer)) return false;
+    if (!Allowed()) return false;
     const FVector Target = FMemoCapture::Local(World.Get(), bCamera ? Note.Camera : Note.Player);
     if (Target.ContainsNaN() || Target.GetAbsMax() > HALF_WORLD_MAX) return false;
     if (World->GetWorldPartition())

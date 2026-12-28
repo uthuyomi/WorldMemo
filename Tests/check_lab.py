@@ -60,7 +60,7 @@ def check_run(root, reopen):
         "revisit grounded", "unsafe move refused", "guard remote pawn", "camera provenance",
         "capture failure still saves", "own UI excluded", "leave expanded view",
         "detach saved", "undo restores attachment", "offset third-person view",
-        "free camera without pawn", "prior UI ownership preserved", "balanced input counters"])
+        "free view target", "free camera without pawn", "prior UI ownership preserved", "balanced input counters"])
     if reopen:
         count += check_messages(root/"reopen"/"result.txt", ["restart"])
     for title in ("court", "quick", "markers", "notebook", "compare", "expanded"):
@@ -92,6 +92,9 @@ def check_run(root, reopen):
         trash = [json.loads(row[0]) for row in db.execute("SELECT payload FROM notes WHERE trash=1")]
         remote = [n for n in trash if n["metadata"].get("worldmemo.previewOf") == note["id"]]
         require(len(remote)==1 and remote[0]["hasPlayer"] and remote[0]["hasCamera"], "missing source view")
+        free = [n for n in trash if n["body"] == "Free camera test"]
+        require(len(free)==1 and not free[0]["hasPlayer"] and free[0]["hasCamera"]
+                and abs(free[0]["fov"]-67)<.2, "missing free camera")
         require(any(n["body"] == "Fallback no image" and not n["images"] for n in trash), "fallback")
     finally:
         db.close()

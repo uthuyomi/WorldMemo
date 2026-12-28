@@ -12,8 +12,10 @@
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScaleBox.h"
+#include "Widgets/Layout/SDPIScaler.h"
 #include "Widgets/Text/STextBlock.h"
 #include "Widgets/SBoxPanel.h"
+#include "Widgets/SOverlay.h"
 
 namespace WorldMemoWidgets
 {
@@ -50,10 +52,23 @@ TSharedRef<SWidget> Notebook(const FWorldMemoPanelActions& Actions, const FStrin
     return SNew(SMemoPanel, Actions, static_cast<const FWorldMemo*>(nullptr), TSharedPtr<FMemoPhoto>(), InitialId);
 }
 
+bool IsPresented(const TSharedPtr<SWidget>& Panel)
+{
+    return Panel && StaticCastSharedPtr<SMemoPanel>(Panel)->IsPresented();
+}
+
 void Focus(const TSharedPtr<SWidget>& Panel)
 {
     if (Panel) StaticCastSharedPtr<SMemoPanel>(Panel)->Focus();
 }
+}
+
+int32 SMemoPanel::OnPaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& Clip,
+    FSlateWindowElementList& Elements, int32 Layer, const FWidgetStyle& Style, bool Enabled) const
+{
+    const int32 Result = SCompoundWidget::OnPaint(Args, Geometry, Clip, Elements, Layer, Style, Enabled);
+    if (!bLoading) bPresented = true;
+    return Result;
 }
 
 FString SMemoPanel::L(const TCHAR* English, const TCHAR* Japanese) const { return bJapanese ? Japanese : English; }
@@ -139,17 +154,22 @@ void SMemoPanel::Construct(const FArguments&, FWorldMemoPanelActions InActions, 
         .SetBackgroundImageNormal(FSlateRoundedBoxBrush(Paper,5.f,Hover,1.f))
         .SetBackgroundImageHovered(FSlateRoundedBoxBrush(Paper,5.f,Muted,1.f))
         .SetBackgroundImageFocused(FSlateRoundedBoxBrush(Paper,5.f,Accent,1.5f));
-    auto Sheet = SNew(SBox).WidthOverride(bQuick ? 704.f : 1080.f)
-        .HeightOverride(bQuick ? FOptionalSize() : FOptionalSize(624.f))
+    Sheet = SNew(SBox).WidthOverride(bQuick ? 704.f : 1100.f)
+        .HeightOverride(bQuick ? FOptionalSize() : FOptionalSize(756.f))
         [ SNew(SBorder).Padding(bQuick ? 21.f : 18.f).BorderImage(&Frame).BorderBackgroundColor(Surface)
             [bQuick ? Quick() : Notebook()] ];
-    auto Scaled = SNew(SScaleBox).Stretch(EStretch::ScaleToFit).StretchDirection(EStretchDirection::DownOnly)[Sheet];
+    auto Scaled = SNew(SScaleBox).Stretch(EStretch::ScaleToFit).StretchDirection(EStretchDirection::DownOnly)
+        [ SNew(SDPIScaler).DPIScale(Actions.bEditor ? 1.f : bQuick ? 1.24f : 1.32f)[Sheet.ToSharedRef()] ];
     ChildSlot
-    [ SNew(SBorder).HAlign(HAlign_Center).VAlign(bQuick ? VAlign_Bottom : VAlign_Center)
+    [ SNew(SOverlay)
+       + SOverlay::Slot()
+       [ SNew(SBorder).HAlign(HAlign_Center).VAlign(bQuick ? VAlign_Bottom : VAlign_Center)
         .Padding(bQuick ? FMargin(18,12,18,42) : FMargin(10))
         .BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
         .BorderBackgroundColor(FLinearColor(.001f,.004f,.012f,Actions.bEditor ? 1.f : bQuick ? .14f : .52f))
-        .OnMouseButtonDown_Lambda([this](const FGeometry&,const FPointerEvent&){Focus();return FReply::Handled();})[Scaled] ];
+        .OnMouseButtonDown_Lambda([this](const FGeometry&,const FPointerEvent&){Focus();return FReply::Handled();})[Scaled] ]
+       + SOverlay::Slot().Padding(12)
+       [ SAssignNew(Expanded,SBox).Visibility(EVisibility::Collapsed) ] ];
     if (!bQuick) Load(InitialId);
     // A newly attached viewport overlay may not have an arranged Slate path yet.
     // Retry during layout and stop as soon as the user has focus in the sheet.
@@ -228,6 +248,12 @@ void SMemoPanel::Close()
 
 FReply SMemoPanel::Key(const FGeometry&, const FKeyEvent& E)
 {
+    if (Expanded && Expanded->GetVisibility()==EVisibility::Visible)
+    {
+        if (E.GetKey()==EKeys::Escape) { if (!E.IsRepeat()) CloseExpanded(); return FReply::Handled(); }
+        if (E.IsControlDown() || E.IsCommandDown()) return FReply::Handled();
+        return FReply::Unhandled();
+    }
     if (E.GetKey() == EKeys::Escape) { if (!E.IsRepeat()) Close(); return FReply::Handled(); }
     if ((E.IsControlDown() || E.IsCommandDown()) && E.GetKey() == EKeys::Enter)
     {
@@ -242,11 +268,18 @@ FReply SMemoPanel::Key(const FGeometry&, const FKeyEvent& E)
     return FReply::Unhandled();
 }
 
+FReply SMemoPanel::OnPreviewKeyDown(const FGeometry& G, const FKeyEvent& E)
+{
+    // Search and tag edits would otherwise consume Escape before the panel.
+    if (E.GetKey()==EKeys::Escape || E.IsControlDown() || E.IsCommandDown()) return Key(G,E);
+    return FReply::Unhandled();
+}
+
 FReply SMemoPanel::OnKeyDown(const FGeometry& G, const FKeyEvent& E) { return Key(G,E); }
 
 void SMemoPanel::Save()
 {
-    if (bWorking || !Body || Filter.bTrash || Current.Id.IsEmpty()) return;
+    if (bWorking || bLoading || !Body || Filter.bTrash || Current.Id.IsEmpty()) return;
     Current.Body = Body->GetText().ToString().TrimStartAndEnd();
     if (Current.Body.IsEmpty() || Current.Body.Len() > 16384)
     {
@@ -290,13 +323,8 @@ void SMemoPanel::Write()
         FWorldMemoStore Store;
         if (Loc.Connect(Store))
         {
-            if (Image && Store.SaveImage(Image->Relative,Image->Bytes)) Result->Note.Images.AddUnique(Image->Relative);
-            Result->Ok = Store.Put(Result->Note);
-            if (!Result->Ok && Image && Store.Error() == TEXT("quota"))
-            {
-                Result->Note.Images.Remove(Image->Relative);
-                Result->Ok = Store.Put(Result->Note);
-            }
+            if (Image) Result->Ok = Store.PutWithImage(Result->Note,Image->Relative,Image->Bytes);
+            if (!Result->Ok) Result->Ok = Store.Put(Result->Note);
         }
         Result->Error = Store.Error();
     }, [Result, Weak=SharedThis(this).ToWeakPtr()]()
@@ -307,7 +335,10 @@ void SMemoPanel::Write()
         S->Body->SetIsReadOnly(false);
         if (!Result->Ok)
         {
-            S->Message(S->L(TEXT("Save failed · "),TEXT("保存できません · "))+Result->Error, true);
+            if (Result->Error == TEXT("recovery-required"))
+                S->Message(S->L(TEXT("Copy your text. Close the game and run Tools/recover.py."),
+                    TEXT("本文を控え、終了後に Tools/recover.py で復旧してください。")), true);
+            else S->Message(S->L(TEXT("Save failed · "),TEXT("保存できません · "))+Result->Error, true);
             return;
         }
         S->bDirty = S->bConfirmLeave = false;

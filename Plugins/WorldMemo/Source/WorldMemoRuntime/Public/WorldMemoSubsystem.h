@@ -42,6 +42,10 @@ public:
     UFUNCTION(BlueprintCallable, Category="WorldMemo")
     void SetShortcutsEnabled(bool Enabled);
 
+    /** At least one Slate paint completed after capture or the current page query. */
+    UFUNCTION(BlueprintPure, Category="WorldMemo")
+    bool IsNotebookReady() const;
+
     /** Snapshot now, even if text entry will be deferred. No image is taken by this method. */
     UFUNCTION(BlueprintCallable, Category="WorldMemo")
     FWorldMemo Snapshot() const;

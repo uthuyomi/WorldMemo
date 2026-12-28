@@ -1,5 +1,6 @@
 #include "MemoMarkers.h"
 #include "MemoCapture.h"
+#include "MemoTasks.h"
 #include "WorldMemoSettings.h"
 #include "WorldMemoStore.h"
 #include "WorldMemoWidgets.h"
@@ -30,23 +31,40 @@ void SMemoMarkers::Guide(const FWorldMemo* Note)
 
 void SMemoMarkers::Refresh()
 {
-    Records.Reset();
-    Selected.Reset();
-    if (!bPins || !PC.IsValid()) return;
+    const int32 Ticket = ++Request;
+    if (!bPins || !PC.IsValid())
+    {
+        Records.Reset();
+        Selected.Reset();
+        return;
+    }
     FVector Here;
     FRotator Facing;
     PC->GetPlayerViewPoint(Here, Facing);
     auto* World = PC->GetWorld();
-    Last = FMemoCapture::Absolute(World, Here);
-    LoadedMap = FMemoCapture::Package(World, World);
     FWorldMemoQuery Q;
+    Q.Map = FMemoCapture::Package(World, World);
+    if (LoadedMap != Q.Map) { Records.Reset(); Selected.Reset(); }
+    LoadedMap = Q.Map;
     Q.Order = EWorldMemoOrder::Distance;
-    Q.Map = LoadedMap;
-    Q.Origin = Last;
-    Q.Limit = FMath::Clamp(GetDefault<UWorldMemoSettings>()->MarkerLimit * 2, 1, 256);
-    FWorldMemoStore Store;
-    int32 Total;
-    if (Store.OpenDefault()) Store.Query(Q, Records, Total);
+    Q.Origin = FMemoCapture::Absolute(World, Here);
+    const auto* Settings = GetDefault<UWorldMemoSettings>();
+    Q.Limit = FMath::Clamp(Settings->MarkerLimit,1,128) * 3;
+    Q.bHideResolved = Settings->bHideResolved;
+    auto Candidates = MakeShared<TArray<FWorldMemo>>();
+    MemoTasks::Run([Candidates,Q,Loc=FMemoLocation::Current()]()
+    {
+        FWorldMemoStore Store;
+        int32 Total = 0;
+        if (Loc.Connect(Store) && !Store.Query(Q,*Candidates,Total)) Candidates->Reset();
+    }, [Weak=SharedThis(this).ToWeakPtr(),Ticket,Candidates]()
+    {
+        if (auto Self=Weak.Pin(); Self && Self->Request==Ticket)
+        {
+            Self->Records = MoveTemp(*Candidates);
+            Self->Selected.Reset();
+        }
+    });
 }
 
 int32 SMemoMarkers::OnPaint(const FPaintArgs&, const FGeometry& G, const FSlateRect&,
@@ -81,8 +99,8 @@ int32 SMemoMarkers::OnPaint(const FPaintArgs&, const FGeometry& G, const FSlateR
     for (const auto& N : Records)
     {
         if (Count >= FMath::Clamp(Settings->MarkerLimit,1,128)) break;
-        if ((Settings->bHideResolved && N.Status == TEXT("Resolved")) || (!N.bHasHit && !N.bHasPlayer && !N.bHasCamera)) continue;
-        const FVector Target = N.bHasHit ? N.Hit : N.bHasPlayer ? N.Player : N.Camera;
+        if ((Settings->bHideResolved && N.Status == TEXT("Resolved")) || (!N.bHasHit && !N.HasInspectionOrigin())) continue;
+        const FVector Target = N.bHasHit ? N.Hit : N.InspectionOrigin();
         const double Distance = FVector::Distance(Camera,Target)*.01;
         if (Distance > Settings->MarkerRangeMetres) continue;
         FVector2D P;
@@ -95,11 +113,13 @@ int32 SMemoMarkers::OnPaint(const FPaintArgs&, const FGeometry& G, const FSlateR
         const double Delta = (P-Size*.5).SizeSquared();
         if (Delta < Nearest) { Nearest = Delta; Selected = N.Id; }
         const auto Tint = FLinearColor::MakeFromHSV8(uint8(GetTypeHash(N.Category)),160,255);
-        Text(P-FVector2D(70,26), FString::Printf(TEXT("%s  %.0f m"), *WorldMemoWidgets::Label(N.Category).Left(12), Distance), Tint, 150);
+        const FVector2D LabelPos(FMath::Clamp(P.X-75.,0.,FMath::Max(0.,Size.X-150.)),
+            FMath::Clamp(P.Y-26.,0.,FMath::Max(0.,Size.Y-25.)));
+        Text(LabelPos, FString::Printf(TEXT("%s  %.0f m"), *WorldMemoWidgets::Label(N.Category).Left(12), Distance), Tint, 150);
     }
     if (Goal.IsSet())
     {
-        const FVector D = (Goal->bHasPlayer ? Goal->Player : Goal->Camera) - Camera;
+        const FVector D = Goal->InspectionOrigin() - Camera;
         const double Angle = FRotator::NormalizeAxis(D.Rotation().Yaw-Facing.Yaw);
         const FString Word = FMath::Abs(Angle) < 6 ? TEXT("^") : Angle < 0 ? TEXT("<<") : TEXT(">>");
         Text({Size.X*.5-103,32}, FString::Printf(TEXT("%s   %.1f m    %.0f°    Z %+.1f m"),

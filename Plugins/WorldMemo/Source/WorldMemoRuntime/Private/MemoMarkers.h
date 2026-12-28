@@ -27,7 +27,7 @@ private:
     TArray<FWorldMemo> Records;
     TOptional<FWorldMemo> Goal;
     bool bPins = false;
+    int32 Request = 0;
     mutable FString Selected;
-    FVector Last = FVector(DBL_MAX);
     FString LoadedMap;
 };

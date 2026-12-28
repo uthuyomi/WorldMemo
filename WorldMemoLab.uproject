@@ -16,6 +16,18 @@
       "Enabled": true
     },
     {
+      "Name": "EditorTelemetry",
+      "Enabled": false
+    },
+    {
+      "Name": "RuntimeTelemetry",
+      "Enabled": false
+    },
+    {
+      "Name": "Fab",
+      "Enabled": false
+    },
+    {
       "Name": "ModelingToolsEditorMode",
       "Enabled": false
     },

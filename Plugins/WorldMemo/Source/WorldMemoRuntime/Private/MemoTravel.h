@@ -16,6 +16,7 @@ public:
     virtual ~FMemoTravel();
     bool Start(APlayerController* Controller, const FWorldMemo& Memo, bool bViewOnly, TFunction<void(bool,FString)> Result);
     void Stop();
+    void DescribePreview(APlayerController* Controller, FWorldMemo& Out) const;
     virtual bool GetStreamingSource(FWorldPartitionStreamingSource& Out) const override;
     virtual const UObject* GetStreamingSourceOwner() const override;
 

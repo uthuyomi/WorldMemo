@@ -18,8 +18,15 @@ public:
     void Construct(const FArguments&, FWorldMemoPanelActions InActions, const FWorldMemo* Draft,
                    TSharedPtr<FMemoPhoto> Picture, const FString& InitialId);
     virtual bool SupportsKeyboardFocus() const override { return true; }
+    virtual FReply OnPreviewKeyDown(const FGeometry&, const FKeyEvent&) override;
     virtual FReply OnKeyDown(const FGeometry&, const FKeyEvent&) override;
     void Focus();
+    bool IsPresented() const
+    {
+        return bPresented && !bLoading && !bWorking && (!PendingImages || *PendingImages==0);
+    }
+    virtual int32 OnPaint(const FPaintArgs&, const FGeometry&, const FSlateRect&,
+        FSlateWindowElementList&, int32, const FWidgetStyle&, bool) const override;
 
 private:
     FWorldMemoPanelActions Actions;
@@ -30,17 +37,20 @@ private:
     TArray<FWorldMemo> Page;
     TSet<FString> Selected;
     TSharedPtr<FMemoPhoto> Photo;
+    TSharedPtr<int32> PendingImages;
     int32 PageCount = 0, ImageIndex = 0;
     TSharedPtr<SMultiLineEditableTextBox> Body;
     TSharedPtr<SEditableTextBox> Search, Tag, Tags, Assignee, Target, Steps;
     TSharedPtr<STextBlock> Status, Matches, Count;
     TSharedPtr<SScrollBox> Rows;
-    TSharedPtr<SBox> Detail, Preview;
+    TSharedPtr<SBox> Detail, Preview, MapFilter, Expanded, Sheet;
     FLinearColor Surface, Mid, Primary, Muted, Accent, Warning;
     FSlateRoundedBoxBrush Frame{FLinearColor::White, 12.f};
     FSlateRoundedBoxBrush Round{FLinearColor::White, 6.f};
     FButtonStyle ButtonStyle, PrimaryStyle, ActiveStyle;
     FEditableTextBoxStyle InputStyle;
+    mutable bool bPresented = false;
+    bool bLoading = false;
     bool bJapanese = false;
     bool bConfirmLeave = false;
     bool bDirty = false;
@@ -65,8 +75,11 @@ private:
     EActiveTimerReturnType WaitForPhoto(double, float);
     void Write();
     void Load(const FString& Keep = {});
+    void DisplayPage(FWorldMemo Chosen, TArray<FString> Maps);
     void OpenDetail(FWorldMemo Note);
     void Images();
+    void ShowExpanded();
+    void CloseExpanded();
     void ApplyFilter();
     void Export();
     void Import();

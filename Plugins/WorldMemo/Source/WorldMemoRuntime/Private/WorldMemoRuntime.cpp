@@ -5,6 +5,7 @@
 
 FMemoLocation FMemoLocation::Current()
 {
+    if (!GetDefault<UWorldMemoSettings>()->Active()) return {};
     return { FWorldMemoStore::DefaultRoot(), FWorldMemoStore::ProjectKey(), GetDefault<UWorldMemoSettings>()->QuotaMiB };
 }
 

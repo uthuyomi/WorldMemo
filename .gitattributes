@@ -4,3 +4,5 @@
 *.mp4 binary
 *.uasset binary
 *.umap binary
+*.bat text eol=crlf
+*.cmd text eol=crlf

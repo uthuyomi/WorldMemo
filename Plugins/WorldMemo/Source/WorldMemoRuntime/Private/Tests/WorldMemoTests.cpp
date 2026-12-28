@@ -1,6 +1,8 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "WorldMemoStore.h"
 #include "Async/Async.h"
+#include "ImageCore.h"
+#include "ImageUtils.h"
 #include "WorldMemoSubsystem.h"
 #include "HAL/FileManager.h"
 #include "Misc/AutomationTest.h"
@@ -50,6 +52,63 @@ bool FWorldMemoOverlappingStores::RunTest(const FString&)
     TestTrue(TEXT("Trash once"), View.Trash(Existing));
     TestFalse(TEXT("No stale deletion"), View.Trash(Existing));
     TestTrue(TEXT("Restore"), View.Trash(Existing,true));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWorldMemoMediaTest, "WorldMemo.Storage.MediaAndRecovery",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FWorldMemoMediaTest::RunTest(const FString&)
+{
+    const FString Root = FPaths::ProjectSavedDir() / TEXT("Automation/WorldMemo") / FWorldMemoStore::NewId();
+    const FString Leaf = TEXT("images/") + FWorldMemoStore::NewId() + TEXT(".png");
+    const FString Second = TEXT("images/") + FWorldMemoStore::NewId() + TEXT(".png");
+    const FString Journal = Root / TEXT("worldmemo.sqlite-journal");
+    FWorldMemo Note;
+    Note.Body = TEXT("Review light seam");
+    Note.Map = TEXT("/Game/Maps/Court");
+    Note.Status = TEXT("Resolved");
+    {
+        FWorldMemoStore Store;
+        if (!TestTrue(TEXT("Open"),Store.Open(Root,TEXT("Media"),8))) return false;
+        FColor Colour(37,142,191,255);
+        TArray64<uint8> Pixel;
+        if (!FImageUtils::CompressImage(Pixel,TEXT("png"),FImageView(&Colour,1,1))) return false;
+        TArray64<uint8> TooLarge = Pixel;
+        TooLarge.AddZeroed(8*1024*1024);
+        TestFalse(TEXT("Reject attachment over quota"), Store.PutWithImage(Note,Leaf,TooLarge));
+        TestEqual(TEXT("No revision change"), Note.Revision, 0);
+        TestFalse(TEXT("Oversized capture not published"), IFileManager::Get().FileExists(*(Root/Leaf)));
+        TestTrue(TEXT("Text fallback"),Store.Put(Note));
+        const FWorldMemo Stale = Note;
+        TestTrue(TEXT("Attach photo"),Store.PutWithImage(Note,Leaf,Pixel));
+        TestEqual(TEXT("One photo"),Note.Images.Num(),1);
+        TestTrue(TEXT("Photo exists"), IFileManager::Get().FileSize(*(Root/Leaf))==Pixel.Num());
+        FWorldMemo Older=Stale;
+        TestFalse(TEXT("Stale edit discarded"), Store.PutWithImage(Older,Second,Pixel));
+        TestFalse(TEXT("No stale orphan"), IFileManager::Get().FileExists(*(Root/Second)));
+        TestFalse(TEXT("Image is immutable"), Store.SaveImage(Leaf,Pixel));
+        TArray<FString> Maps;
+        TestTrue(TEXT("Map selection"),Store.ListMaps(Maps) && Maps.Num()==1 && Maps[0]==Note.Map);
+        FWorldMemoQuery Q;
+        Q.bHideResolved=true;
+        TArray<FWorldMemo> Page;
+        int32 Total=-1;
+        TestTrue(TEXT("Resolved marker filter"),Store.Query(Q,Page,Total) && !Total && Page.IsEmpty());
+        FString Exported;
+        TestTrue(TEXT("Export photo"),Store.Export({Note},Exported));
+        TestTrue(TEXT("Relative export"),IFileManager::Get().FileSize(*(Exported/Leaf))==Pixel.Num());
+    }
+    // An orphan journal is evidence. Do not let a new connection alter it.
+    TArray<uint8> Marker;
+    Marker.Init(123,1024);
+    if (!FFileHelper::SaveArrayToFile(Marker,*Journal)) return false;
+    FWorldMemoStore Rejected;
+    TestFalse(TEXT("Refuse unresolved journal"),Rejected.Open(Root,TEXT("Media")));
+    TestEqual(TEXT("Explicit recovery instruction"), Rejected.Error(), FString(TEXT("recovery-required")));
+    TestFalse(TEXT("No writes after rejection"),Rejected.Put(Note));
+    TArray<uint8> Saved;
+    TestTrue(TEXT("Preserve journal"),FFileHelper::LoadFileToArray(Saved,*Journal) && Marker==Saved);
     return true;
 }
 

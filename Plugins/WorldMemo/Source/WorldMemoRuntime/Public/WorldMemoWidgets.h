@@ -10,7 +10,7 @@ struct WORLDMEMORUNTIME_API FWorldMemoPanelActions
 {
     TFunction<void()> Close;
     TFunction<void(const FWorldMemo&)> Saved;
-    TFunction<void(const FWorldMemo&)> Locate;
+    TFunction<bool(const FWorldMemo&)> Locate;
     TFunction<bool(const FWorldMemo&, bool)> Travel;
     TFunction<void(const FWorldMemo&, TFunction<void(bool)>)> Attach;
     TFunction<void()> EndView;

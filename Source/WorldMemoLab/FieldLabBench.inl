@@ -73,6 +73,7 @@ bool FRun::Bench(double Now)
     {
         if (Phase==1)
         {
+            bLogged=false;
             if (!Memo->OpenNotebook()) {Mark(TEXT("list open"),false);return Finish();}
         }
         if (Phase==2 && !Memo->SetMarkersVisible(true)) {Mark(TEXT("markers"),false);return Finish();}
@@ -85,8 +86,11 @@ bool FRun::Bench(double Now)
     if (Step==2)
     {
         ++Frames;
-        if (Phase==1 && Frames==2)
-            Report+=FString::Printf(TEXT("n=%d notebook_two_ticks_ms=%.4f\n"),Count,(Now-BeganForPanel)*1000.);
+        if (Phase==1 && !bLogged && Memo->IsNotebookReady())
+        {
+            bLogged = true;
+            Report+=FString::Printf(TEXT("n=%d notebook_first_paint_ms=%.4f\n"),Count,(Now-BeganForPanel)*1000.);
+        }
         if (Frames>45)
         {
             Samples.Add((Now-Last)*1000.);
@@ -97,11 +101,12 @@ bool FRun::Bench(double Now)
             if (Load > 0.f) Cpu.Add(Load);
         }
         Last=Now;
-        if (Samples.Num()<150) return true;
+        if (Samples.Num()<600) return true;
+        if (Phase==1 && !bLogged) { Mark(TEXT("no list paint"),false); return Finish(); }
         Samples.Sort();
         auto Memory = FPlatformMemory::GetStats();
         Benchmark += FString::Printf(TEXT("%d,%s,%d,%.4f,%.4f,%.4f,%.4f,%.4f,%.3f,%.3f\n"),
-            Count,Names[Phase],Samples.Num(),Mean(Samples),Samples[142],Mean(GameMs),Mean(GpuMs),Mean(Cpu),
+            Count,Names[Phase],Samples.Num(),Mean(Samples),Samples[FMath::CeilToInt(.95*Samples.Num())-1],Mean(GameMs),Mean(GpuMs),Mean(Cpu),
             double(Memory.UsedPhysical)/1048576.,double(Memory.UsedVirtual)/1048576.);
         if (Phase==1) Memo->CloseNotebook();
         if (Phase==2) Memo->SetMarkersVisible(false);

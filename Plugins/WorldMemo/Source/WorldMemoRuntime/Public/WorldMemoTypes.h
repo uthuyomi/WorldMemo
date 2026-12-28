@@ -110,6 +110,12 @@ struct WORLDMEMORUNTIME_API FWorldMemo
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="WorldMemo")
     TMap<FString, FString> Metadata;
+
+    /** In a remote inspection the player remains behind at the departure point. */
+    bool IsPreviewRecord() const { return Metadata.Contains(TEXT("worldmemo.previewOf")); }
+    bool CanUsePlayerPosition() const { return bHasPlayer && !IsPreviewRecord(); }
+    bool HasInspectionOrigin() const { return CanUsePlayerPosition() || bHasCamera; }
+    FVector InspectionOrigin() const { return CanUsePlayerPosition() ? Player : Camera; }
 };
 
 UENUM(BlueprintType)
@@ -149,4 +155,7 @@ struct WORLDMEMORUNTIME_API FWorldMemoQuery
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="WorldMemo")
     bool bTrash = false;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="WorldMemo")
+    bool bHideResolved = false;
 };

@@ -10,6 +10,8 @@ bool FRun::Demo()
         GameFocus();
         Start=PC->GetPawn()->GetActorLocation();
     }
+    if ((F==Rate*5 || F==Rate*15 || F==Rate*23 || F==Rate*27 || F==Rate*40) && !Memo->IsNotebookReady())
+        return true;
     const FString One = TEXT("Review the gap below the brass sphere.");
     const FString Two = TEXT("柱の足元に段差あり  /  Check collision");
     if (F < Rate*4)
