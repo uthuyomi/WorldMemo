@@ -10,6 +10,29 @@
 
 最初は **UE 5.6.1** を使用します。WindowsではVisual Studio 2022の「C++によるゲーム開発」、MSVC x64、Windows SDK、.NET Framework SDKを用意します。UnrealBuildToolが指定するバージョンを優先し、別バージョンのDLLは流用しません。[Epicのセットアップガイド](https://dev.epicgames.com/documentation/en-us/unreal-engine/setting-up-visual-studio-development-environment-for-cplusplus-projects-in-unreal-engine)
 
+## 既存プロジェクトで有効にする
+
+**ソースからの場合は、Editor ターゲットをビルドする前に有効化します。** エディターを閉じ、バックアップした .uproject の既存の `Plugins` 配列に次の1項目を追加します。WorldMemo の行がすでにあれば、その Enabled を true にします。Plugins 配列がなければ作成し、他の項目は残してください。ビルド済みのプラグインなら「編集 → プラグイン」で有効化して再起動する方法もあります。
+
+```json
+{ "Name": "WorldMemo", "Enabled": true }
+```
+
+UE 付属の SQLiteCore を使用します。C++ から直接呼び出すモジュールでは Build.cs に `WorldMemoRuntime` を追加します。[API の詳細](API.md)
+
+### 起動前に配置を検査する（任意）
+
+Python 3.10 以降があれば [check_install.py](../../Tools/check_install.py) で Win64 の標準的な配置を検査できます。ファイルを読み取るだけで、変更、通信、ビルドは行いません。`UE_ROOT` に Engine の親フォルダーを指定してください。サンプルではリポジトリのルート、単体 ZIP では展開して配置した `Plugins/WorldMemo` で PowerShell を開きます。検査する .uproject のフルパスを引用符なしで入力します。
+
+```powershell
+$project = Read-Host "Path to .uproject"
+python .\Tools\check_install.py $project --mode source --lang ja
+```
+
+- **ビルド前**　`source` は有効化、フォルダーの二重化、両方の Build.cs、ゲームモジュール宣言、SQLiteCore を確認します。
+- **Editor ビルド後または Blueprint 専用**　上の `source` を `editor` に変更します。エンジン側とプラグイン側の UnrealEditor.modules の BuildId と、Win64 Development Editor の DLL 2個を照合します。
+- **診断の範囲**　`ERROR` なら配置や設定を確認し、解消後に再検査します。`WARN` はエンジンの版を要確認です。標準 JSON の記述、標準 DLL 名と一般的な配置を想定しており、カスタムターゲットや独自の依存関係は対象外です。OK の場合も UE で保存と再起動を試します。
+
 ## Windowsでサンプルをビルドする
 
 Engine フォルダーの親を環境変数 `UE_ROOT` に設定し、展開先のルートでPowerShellを開いてください。別のプロジェクトでは対象名とuprojectを読み替えます。ビルド先だけでなく、一時ファイル、シェーダーキャッシュ、パッケージ作成用の空き容量も確保します。
@@ -20,8 +43,6 @@ $project = (Resolve-Path .\WorldMemoLab.uproject).Path
 if ($LASTEXITCODE) { throw "Editor build failed" }
 & "$env:UE_ROOT\Engine\Binaries\Win64\UnrealEditor.exe" $project
 ```
-
-既存プロジェクトでは「編集 → プラグイン」で **WorldMemo** を有効にして再起動します。UE同梱のSQLiteCoreを使用します。uprojectで有効にする場合は、既存の Plugins 配列に `{ "Name": "WorldMemo", "Enabled": true }` を追加します。他のエントリーは残してください。C++から直接呼ぶモジュールでは Build.cs に `WorldMemoRuntime` を追加します。[APIの詳細](API.md)
 
 ## 最初の1件を記録する
 

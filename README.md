@@ -32,8 +32,8 @@ if ($LASTEXITCODE) { throw "Build failed" }
 ### Add the plugin to your project
 
 1. Close the editor. Copy only the entire [Plugins/WorldMemo](Plugins/WorldMemo) folder to `YourProject/Plugins/WorldMemo`. The descriptor should sit directly inside that folder.
-2. Build your project's Editor target or install the matching prebuilt editor plugin. Blueprint-only hosts can use a compatible binary. Read the [installation guide](Docs/en/Install.md) for toolchain and packaging details.
-3. Enable WorldMemo in **Edit → Plugins** and restart. It uses the engine's SQLiteCore plugin. No change to your GameMode, pawn, controller, HUD or level is required.
+2. **For source**, back up the `.uproject`. Enable `{ "Name": "WorldMemo", "Enabled": true }` in the `Plugins` array before building the project’s Editor target. WorldMemo uses the engine’s SQLiteCore plugin.
+3. **For prebuilt plugins**, install an exact match for your engine, enable WorldMemo in **Edit → Plugins** and restart. The [installation guide](Docs/en/Install.md) covers Blueprint-only projects, the [layout checker](Tools/check_install.py) and toolchains. Keep your existing GameMode, pawn, controller, HUD and level.
 4. Review **Project Settings → Plugins → WorldMemo**. F8 can conflict with PIE eject. Choose a free key or use the [Blueprint entry points](Docs/en/API.md). The sample enables travel. Other hosts must opt in.
 
 ## Inspect and share

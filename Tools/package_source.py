@@ -63,7 +63,7 @@ def collect(commit):
         folded.add(name.casefold())
         items[name] = oid
     required = ROOT_FILES | {PLUGIN+"WorldMemo.uplugin", PLUGIN+"Resources/Icon128.png",
-                            "Docs/en/Install.md", "Docs/ja/Install.md", "Docs/en/Verification.md",
+                            "Tools/check_install.py", "Docs/en/Install.md", "Docs/ja/Install.md", "Docs/en/Verification.md",
                             "Docs/ja/Verification.md", "Docs/media/worldmemo.mp4",
                             "Schema/worldmemo-v1.schema.json", "Examples/notes.json"}
     if required - items.keys():
@@ -121,9 +121,12 @@ def main():
     all_files = {stem+"/"+name: blob for name, blob in data.items()}
     plugin = {"WorldMemo/"+name[len(PLUGIN):]: blob for name, blob in data.items() if name.startswith(PLUGIN)}
     plugin["WorldMemo/LICENSE"] = data["LICENSE"]
+    plugin["WorldMemo/Tools/check_install.py"] = data["Tools/check_install.py"]
     plugin["WorldMemo/INSTALL.md"] = (
-        "# WorldMemo "+args.version+"\n\nCopy WorldMemo to YourProject/Plugins, build the Editor target, enable the plugin and restart.\n\n"
-        "WorldMemo をプロジェクトの Plugins にコピーし、Editor ターゲットをビルドして有効化し、再起動します。\n\n"
+        "# WorldMemo "+args.version+"\n\nCopy WorldMemo to YourProject/Plugins, enable WorldMemo in the .uproject, build the Editor target and restart.\n\n"
+        "WorldMemo をプロジェクトの Plugins にコピーし、.uproject で有効化してから Editor ターゲットをビルドし、再起動します。\n\n"
+        'Add to the Plugins array · Plugins 配列に追加　`{ "Name": "WorldMemo", "Enabled": true }`\n\n'
+        "Optional offline check · 任意の配置検査　`python Tools/check_install.py --help`\n\n"
         "UE 5.6.1 · F8 → Ctrl+Enter → F7\n\n"
         "[English](https://github.com/uthuyomi/WorldMemo/blob/"+commit+"/Docs/en/Install.md) · "
         "[日本語](https://github.com/uthuyomi/WorldMemo/blob/"+commit+"/Docs/ja/Install.md)\n").encode("utf8")

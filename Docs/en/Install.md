@@ -10,6 +10,29 @@
 
 Start with UE **5.6.1**. Install the Visual Studio 2022 Game development with C++ workload, MSVC x64, a compatible Windows SDK and .NET Framework SDK. Use the SDK versions selected by UnrealBuildTool. Avoid copying engine DLLs between versions. See [Epic's Visual Studio setup](https://dev.epicgames.com/documentation/en-us/unreal-engine/setting-up-visual-studio-development-environment-for-cplusplus-projects-in-unreal-engine).
 
+## Enable it in an existing project
+
+**Enable the source plugin before building the Editor target.** With the editor closed, back up the .uproject and add the following entry to its `Plugins` array. If WorldMemo already exists, change Enabled to true. Create the array if needed and preserve the other entries. With matching prebuilt binaries, you can also enable the plugin under Edit → Plugins and restart.
+
+```json
+{ "Name": "WorldMemo", "Enabled": true }
+```
+
+WorldMemo uses the engine's SQLiteCore plugin. Add `WorldMemoRuntime` to your caller's Build.cs for direct C++ use. [API details](API.md)
+
+### Check the layout before launch (optional)
+
+With Python 3.10 or later, use [check_install.py](../../Tools/check_install.py) to check a standard Win64 installation. It reads local files without modifying them, contacting services or running a build. Set `UE_ROOT` to the directory containing Engine. Open PowerShell at the repository root or, for the plugin-only archive, inside the installed `Plugins/WorldMemo` folder. Enter the full .uproject path without quotes.
+
+```powershell
+$project = Read-Host "Path to .uproject"
+python .\Tools\check_install.py $project --mode source --lang en
+```
+
+- **Before building** the `source` mode checks enablement, nesting, both Build.cs files, the host module declaration and SQLiteCore.
+- **After an Editor build or with a Blueprint-only host**, replace `source` with `editor`. This compares BuildId in both UnrealEditor.modules files and checks the two Win64 Development Editor DLLs.
+- **Scope** — An `ERROR` identifies something to correct before rerunning the check. A `WARN` flags engine versions to verify. The tool assumes standard JSON descriptors, DLL names and paths. Custom targets and third-party dependencies require separate checks. Verify a save and a restart in UE even after an OK result.
+
 ## Build the sample on Windows
 
 Run PowerShell in the extracted repository root. Set `UE_ROOT` to the engine installation directory that contains Engine. Adapt the two names for another host. When available space is tight, keep temporary files, shader cache and staging on a suitable development volume.
@@ -20,8 +43,6 @@ $project = (Resolve-Path .\WorldMemoLab.uproject).Path
 if ($LASTEXITCODE) { throw "Editor build failed" }
 & "$env:UE_ROOT\Engine\Binaries\Win64\UnrealEditor.exe" $project
 ```
-
-For an existing project, enable **WorldMemo** under Edit → Plugins and restart. SQLiteCore is an engine plugin dependency. A project descriptor may also declare `{ "Name": "WorldMemo", "Enabled": true }` in its existing Plugins array. Keep other entries intact. For C++ callers add `WorldMemoRuntime` to the caller’s Build.cs. [API details](API.md)
 
 ## First note in one minute
 

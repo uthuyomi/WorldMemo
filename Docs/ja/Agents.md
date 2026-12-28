@@ -33,6 +33,42 @@ python Tools/triage.py $source --id 71c7ab869dfb469a995cae1af47fa912 --include-t
 
 例の報告は金色の球の下の隙間を確認するものです。カメラは記録済みで、衝突点は記録されていません。まず同じ視点から意図した意匠と衝突形状を照合します。球が浮いて見えることだけで配置ミスとは断定できません。
 
+### 同じ記録をたどる練習
+
+次の手順では、既知のサンプルプロジェクトで未対応の記録を探し、1件だけ詳細を読みます。実データではプロジェクトキーを依頼者が指定した値と照合します。例の「1件」という条件はサンプル専用です。
+
+```powershell
+$source = ".\Examples\notes.json"
+$project = "7bb9bc10f5b74988ab66d86dae40b519"
+$first = python Tools/triage.py $source --project $project --status Open --limit 5
+if ($LASTEXITCODE) { throw "Invalid export" }
+$batch = $first | ConvertFrom-Json
+if ($batch.matched -ne 1) { throw "Unexpected sample" }
+$ref = $batch.records[0]
+$detail = python Tools/triage.py $source --project $project --id $ref.id --include-text
+if ($LASTEXITCODE) { throw "Read failed" }
+$view = ($detail | ConvertFrom-Json).records[0]
+if ($view.id -ne $ref.id -or $view.revision -ne $ref.revision) { throw "Refresh the export" }
+$view | Select-Object id,revision,map,build,cameraCm,rotationDeg,fovDeg,hitCm
+```
+
+この例の引継ぎは次のようになります。
+
+| 項目 | 記録から分かること |
+|---|---|
+| 対象 | `71c7ab869dfb469a995cae1af47fa912`、版1、`/Engine/Maps/Entry`、ビルド `Example` |
+| 観察 | 金色の球の下の隙間を確認してほしいという記録。重要度2、未対応。 |
+| 構図 | カメラ XYZ は (−980, 0, 155) cm。Pitch / Yaw / Roll は (−4, 0, 0) 度、FOV は90度。 |
+| 未確認 | 注視点、Actor、画像がありません。マーカーは立ち位置を示します。対象の座標や部品名を推定で埋めません。 |
+| 追試 | 中庭をプレイで生成し、記録視点から球と台座の間隔を確認。許容範囲を担当者の意図と照らし、必要なら衝突の有無を別途測定します。 |
+
+### 判断が分かれるとき
+
+- **同一IDで版が違う**　新しい書き出しを取得し、更新した箇所と判断の根拠を比較します。古い記録を上書きせず、担当者や状態の変更も引き継ぎます。
+- **視点が一致しない**　マップ、原点移動、レベル、FOV、時刻、データレイヤーを順に確認します。別マップへの移動が拒否されたら、許可されたコピーで対象マップを開きます。
+- **画像があるのに対象に当たらない**　表示物とコリジョンの違いを疑います。見た目、Visibility の命中、プレイヤーの通過、NPC の経路判定はそれぞれ別の結果として残します。
+- **修正後に確認できない**　確認待ちのまま、必要なビルドと担当者、次の試験を書きます。エクスポートや DB を直接書き換えず、正式な更新は UI または公開 API で行います。
+
 ## 回答と引き継ぎ
 
 | 項目 | 記載内容 |
@@ -43,6 +79,17 @@ python Tools/triage.py $source --id 71c7ab869dfb469a995cae1af47fa912 --include-t
 | 判断 | 再現済み、追試が必要、重複候補、対象外 |
 | 変更 | 最小案、変更ファイル、影響範囲、元に戻す方法 |
 | 検証 | 修正前後、環境、成功・失敗・未検証とその理由 |
+
+## インストールを診断する
+
+導入先で起動できない場合は、依頼で指定された .uproject と対応する UE を使います。`UE_ROOT` を設定して、リポジトリのルートから次の読取専用検査を行います。
+
+```powershell
+$project = Read-Host "Path to .uproject"
+python Tools/check_install.py $project --mode editor --json
+```
+
+ソースのビルド前なら `--mode source` に切り替えます。`ok` が false のときは `checks` の `code` と `role` を報告し、[導入ガイド](Install.md)で該当箇所を直します。`nested` は二重展開、`enable` はプラグイン指定、`build-id` は UE と DLL の組み合わせを示します。ビルドIDの書換えは行いません。`WARN` は別に報告し、未検証の版で使えると断言しません。出力には実パス、メモ、認証情報を含めません。
 
 ## プラグインを変更する場合
 

@@ -33,6 +33,42 @@ python Tools/triage.py $source --id 71c7ab869dfb469a995cae1af47fa912 --include-t
 
 The sample describes a gap under a brass sphere. The camera is known. The sample has no hit. A useful response would ask a tester to view the sculpture from the saved camera, then check the intended art direction and collision. It should not assert that the sphere is accidentally floating.
 
+### Trace one observation to its source
+
+This exercise checks the known sample project and reads details for a single open note. On a real job, compare the project key to the one supplied by the maintainer. Only the sample expects exactly one result.
+
+```powershell
+$source = ".\Examples\notes.json"
+$project = "7bb9bc10f5b74988ab66d86dae40b519"
+$first = python Tools/triage.py $source --project $project --status Open --limit 5
+if ($LASTEXITCODE) { throw "Invalid export" }
+$batch = $first | ConvertFrom-Json
+if ($batch.matched -ne 1) { throw "Unexpected sample" }
+$ref = $batch.records[0]
+$detail = python Tools/triage.py $source --project $project --id $ref.id --include-text
+if ($LASTEXITCODE) { throw "Read failed" }
+$view = ($detail | ConvertFrom-Json).records[0]
+if ($view.id -ne $ref.id -or $view.revision -ne $ref.revision) { throw "Refresh the export" }
+$view | Select-Object id,revision,map,build,cameraCm,rotationDeg,fovDeg,hitCm
+```
+
+An evidence-based handoff for this example would look like this.
+
+| Field | Evidence |
+|---|---|
+| Record | `71c7ab869dfb469a995cae1af47fa912`, revision 1, `/Engine/Maps/Entry`, build `Example` |
+| Observation | Report requests a check of the gap below the brass sphere. Severity 2, Open. |
+| View | Camera XYZ (−980, 0, 155) cm. Pitch / yaw / roll (−4, 0, 0) degrees. FOV 90 degrees. |
+| Unknown | No hit, actor or image. The marker falls back to the observer’s position. Leave the exact component and surface coordinates unknown. |
+| Next test | Run the sample to generate the court. Inspect the sphere and support from the saved view. Establish the intended clearance with the designer, then test collision separately if relevant. |
+
+### Decisions when evidence conflicts
+
+- **Same ID, different revision.** Request or retrieve the current export. Compare changed fields and keep recent status and assignment changes intact.
+- **View does not line up.** Check the map, world origin, level, FOV, time and data layers. For a rejected map change, open the correct map in an authorized copy.
+- **Visible object, no hit.** Check the object’s collision response. Report visual evidence, visibility traces, player traversal and NPC routing as distinct results.
+- **Fix cannot be verified.** Keep the item in review and name the build, owner and test still needed. Use the UI or a public API for approved updates. Leave exported evidence and database files untouched.
+
 ## Agent response format
 
 | Field | What to supply |
@@ -43,6 +79,17 @@ The sample describes a gap under a brass sphere. The camera is known. The sample
 | Decision | confirmed, needs reproduction, duplicate candidate or out of scope |
 | Change | minimal proposed change, affected files and risk |
 | Verification | before and after, test environment, pass/fail/unverified and rollback |
+
+## Diagnose an installation
+
+Use the requested .uproject and engine. With `UE_ROOT` set, run this read-only check at the repository root.
+
+```powershell
+$project = Read-Host "Path to .uproject"
+python Tools/check_install.py $project --mode editor --json
+```
+
+Choose `--mode source` before compiling. When `ok` is false, report the `code` and `role` in `checks`. Follow the [installation guide](Install.md). `nested` means a double extraction, `enable` checks the plugin entry and `build-id` indicates an Editor binary mismatch. Never edit a build ID. Call out `WARN` separately and keep untested versions marked as such. The output omits paths, notes and credentials.
 
 ## Maintaining integrations
 

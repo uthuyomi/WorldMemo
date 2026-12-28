@@ -27,6 +27,7 @@ All module paths below start under `Plugins/WorldMemo/Source/`.
 | Performance | MemoMarkers.cpp, MemoTasks.h, WorldMemoRuntime.cpp | sample FieldLabBench.inl and comparison protocol |
 | Editor tab and view | WorldMemoEditor/Private/WorldMemoEditor.cpp | standalone link, unload on map change |
 | Local evidence summaries | Tools/triage.py | Tools/inbox.py, role of camera vs pawn, untrusted text, privacy defaults |
+| Installation and build IDs | Tools/check_install.py | plugin descriptor, packaging script, both installation guides and path-free diagnostics |
 | External publication | Tools/issue.py | mock transport, retry journal and preview parity |
 
 ## Invariants

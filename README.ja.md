@@ -32,8 +32,8 @@ if ($LASTEXITCODE) { throw "Build failed" }
 ### 自分のプロジェクトに入れる
 
 1. エディターを閉じ、[Plugins/WorldMemo](Plugins/WorldMemo) フォルダだけをプロジェクトの `Plugins/WorldMemo` にコピーします。その直下に WorldMemo.uplugin があることを確認します。
-2. プロジェクトの Editor ターゲットをビルドするか、使用中のエディターと一致するビルド済みプラグインを導入します。Blueprint 専用プロジェクトでも対応するバイナリを使えます。必要な開発環境とパッケージ化の手順は [導入ガイド](Docs/ja/Install.md) にあります。
-3. **編集 → プラグイン** で WorldMemo を有効化し、再起動します。エンジン付属の SQLiteCore を使います。GameMode、Pawn、PlayerController、HUD、レベルを変更する必要はありません。
+2. **ソースから導入する場合**は、バックアップした `.uproject` の `Plugins` 配列で `{ "Name": "WorldMemo", "Enabled": true }` を有効にしてから、対象プロジェクトの Editor ターゲットをビルドします。UE 同梱の SQLiteCore を使用します。
+3. **ビルド済みの場合**は、使用中の UE と一致するものを配置し、**編集 → プラグイン** で WorldMemo を有効化して再起動します。Blueprint 専用の導入、[配置検査ツール](Tools/check_install.py)、必要な開発環境は [導入ガイド](Docs/ja/Install.md) を参照してください。GameMode、Pawn、PlayerController、HUD、レベルはそのまま使えます。
 4. **プロジェクト設定 → プラグイン → WorldMemo** を確認します。PIE のイジェクトと F8 が競合する場合は空きキーに変更するか、[Blueprint の入力](Docs/ja/API.md) を使います。現地移動はサンプルで有効にしています。自分のプロジェクトで使うには設定で許可します。
 
 ## 点検と共有
