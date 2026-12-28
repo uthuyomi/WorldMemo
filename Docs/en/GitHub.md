@@ -6,6 +6,8 @@ The Unreal plugin has no HTTP client or GitHub credential. It works without an a
 
 ## Preview without a network
 
+A `-journal`, `-wal` or `-shm` sidecar blocks the preview, POST and URL recovery before SQLite opens the file. Keep the sidecar. Close all writers and follow [recovery on a copy](Data.md#recovery) if necessary.
+
 1. Save the note. Copy its 32-character id from the saved Markdown or notes.json and use Copy folder path to locate the database. Stop all games and editors using that folder. Make a [backup](Data.md#recovery).
 2. Use a trusted local store, Python 3.10+ and the repository’s Tools directory. Do not run the helper on someone else’s SQLite file. The preview opens the database read-only, checks the schema and prints the destination, labels, proposed title and complete body. Reading and previewing require no GitHub CLI or network.
 3. Review the text, build label, coordinates, paths and screenshot filenames. Treat the terminal and its scrollback as potentially visible to others. The helper omits the assignee, extra metadata, binary images and logs. It cannot recognize every secret in free text.
@@ -29,7 +31,7 @@ The helper calls the documented [Create an issue REST endpoint](https://docs.git
 
 ## Uncertain response or duplicate prevention
 
-The helper reserves the id in the store’s worldmemo_issues table before a POST and rechecks the note revision and attempt state after confirmation. A changed record aborts. A timeout, process exit or failed API response leaves the result pending. No automatic retry occurs. An issue may already exist even after a timeout.
+The helper reserves the id in the store’s worldmemo_issues table before a POST and rechecks the revision, complete note and attempt state after confirmation. Cancelling the first confirmation leaves the schema unchanged. A changed record aborts. A timeout, process exit or failed API response leaves the result pending. No automatic retry occurs. An issue may already exist even after a timeout.
 
 - Open the intended repository. Check recent issues and the **raw Markdown** for the marker `<!-- worldmemo:<id> -->`. Check the title and content as well. A hidden comment may not be searchable.
 - If the issue exists, link it locally with `python Tools/issue.py $db $id --repo $repo --recover $url`, after assigning its real URL to `$url`. Recovery checks the URL syntax and destination. Verify the remote issue yourself.

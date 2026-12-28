@@ -96,7 +96,7 @@ def submit(db, uid, repo, labels=(), *, send=False, recover=None, retry=False, c
         raise ValueError("active note not found")
     rev, raw = row
     note = json.loads(raw)
-    if note.get("schemaVersion") != 1 or note.get("id") != uid:
+    if note.get("schemaVersion") != 1 or note.get("id") != uid or note.get("revision") != rev:
         raise ValueError("unsupported note")
     if note["issueUrl"]:
         print("Already linked:", clean(note["issueUrl"]))
@@ -108,8 +108,12 @@ def submit(db, uid, repo, labels=(), *, send=False, recover=None, retry=False, c
         print("Offline preview. Use --send for a confirmation prompt.")
         return None
 
-    db.execute("CREATE TABLE IF NOT EXISTS worldmemo_issues(id TEXT PRIMARY KEY,repo TEXT,url TEXT,attempts INTEGER)")
-    prior = db.execute("SELECT repo,url,attempts FROM worldmemo_issues WHERE id=?", (uid,)).fetchone()
+    exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='worldmemo_issues'").fetchone()
+    prior = None
+    if exists:
+        prior = db.execute("SELECT repo,url,attempts FROM worldmemo_issues WHERE id=?", (uid,)).fetchone()
+    if retry and not prior:
+        raise ValueError("no pending attempt")
     if prior:
         if prior[0].casefold() != repo.casefold():
             raise ValueError("previous attempt targets a different repository")
@@ -133,9 +137,10 @@ def submit(db, uid, repo, labels=(), *, send=False, recover=None, retry=False, c
     # Reserve before POST. A crash or timeout cannot cause an automatic duplicate.
     with db:
         db.execute("BEGIN IMMEDIATE")
-        now = db.execute("SELECT rev FROM notes WHERE id=? AND trash=0", (uid,)).fetchone()
+        now = db.execute("SELECT rev,payload FROM notes WHERE id=? AND trash=0", (uid,)).fetchone()
+        db.execute("CREATE TABLE IF NOT EXISTS worldmemo_issues(id TEXT PRIMARY KEY,repo TEXT,url TEXT,attempts INTEGER)")
         current = db.execute("SELECT repo,url,attempts FROM worldmemo_issues WHERE id=?", (uid,)).fetchone()
-        if now != (rev,) or current != prior:
+        if now != row or current != prior:
             raise RuntimeError("note or request changed; preview again")
         db.execute("INSERT OR REPLACE INTO worldmemo_issues VALUES (?,?,NULL,?)",
                    (uid, repo, prior[2]+1 if prior else 1))
@@ -143,6 +148,18 @@ def submit(db, uid, repo, labels=(), *, send=False, recover=None, retry=False, c
     attach(db, uid, repo, url)
     print(url)
     return url
+
+
+def open_store(path, *, write=False):
+    """Stop before SQLite can recover a hot journal in place. Close UE first."""
+    file = path.resolve(strict=True)
+    if not file.is_file() or path.is_symlink():
+        raise ValueError("expected a regular, trusted local database")
+    for suffix in ("-journal", "-wal", "-shm"):
+        sidecar = Path(str(file) + suffix)
+        if sidecar.exists() or sidecar.is_symlink():
+            raise ValueError("close all writers and check recovery on a copy before using Issues")
+    return sqlite3.connect(file.as_uri() + ("?mode=rw" if write else "?mode=ro"), uri=True)
 
 
 def main():
@@ -160,8 +177,7 @@ def main():
         p.error("--retry requires --send")
     if args.send and not sys.stdin.isatty():
         p.error("posting requires interactive confirmation")
-    mode = "rw" if args.send or args.recover else "ro"
-    db = sqlite3.connect(args.database.resolve(strict=True).as_uri() + "?mode=" + mode, uri=True)
+    db = open_store(args.database, write=bool(args.send or args.recover))
     try:
         db.execute("PRAGMA trusted_schema=OFF")
         submit(db, args.id, args.repo, args.label, send=args.send, retry=args.retry, recover=args.recover)

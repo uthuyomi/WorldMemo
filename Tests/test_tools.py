@@ -109,8 +109,60 @@ class Issues(unittest.TestCase):
             return issue.submit(self.db,self.uid,self.repo,["bug"],**params)
 
     def test_preview_and_cancel(self):
+        before = list(self.db.iterdump())
         self.post()
         self.post(send=True,confirm=lambda _: "")
+        self.assertFalse(self.sent)
+        self.assertEqual(list(self.db.iterdump()), before)
+
+    def test_open_does_not_recover_a_pending_store_in_place(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dbfile = Path(tmp)/"worldmemo.sqlite"
+            dbfile.write_bytes(b"do not modify")
+            for suffix in ("-journal", "-wal", "-shm"):
+                sidecar = Path(str(dbfile) + suffix)
+                sidecar.write_bytes(b"pending")
+                with self.subTest(suffix=suffix), patch("Tools.issue.sqlite3.connect") as connect:
+                    for write in (False, True):
+                        with self.assertRaisesRegex(ValueError, "recovery on a copy"):
+                            issue.open_store(dbfile, write=write)
+                    connect.assert_not_called()
+                self.assertEqual(sidecar.read_bytes(), b"pending")
+                sidecar.unlink()
+            self.assertEqual(dbfile.read_bytes(), b"do not modify")
+
+    def test_offline_preview_is_read_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"worldmemo.sqlite"
+            snapshot = sqlite3.connect(path)
+            try:
+                self.db.backup(snapshot)
+            finally:
+                snapshot.close()
+            before = path.read_bytes()
+            db = issue.open_store(path)
+            try:
+                with redirect_stdout(io.StringIO()):
+                    issue.submit(db, self.uid, self.repo)
+                with self.assertRaises(sqlite3.OperationalError):
+                    db.execute("UPDATE notes SET rev=5")
+            finally:
+                db.close()
+            self.assertEqual(path.read_bytes(), before)
+
+    def test_raw_edit_without_revision_change_invalidates_preview(self):
+        def change(_):
+            self.db.execute("UPDATE notes SET payload=?", (json.dumps(dict(SAMPLE, body="changed")),))
+            self.db.commit()
+            return "POST " + self.repo + " " + self.uid[:8]
+        with self.assertRaisesRegex(RuntimeError, "changed"):
+            self.post(send=True, confirm=change)
+        self.assertFalse(self.sent)
+        self.assertFalse(self.db.execute("SELECT name FROM sqlite_master WHERE name='worldmemo_issues'").fetchone())
+
+    def test_retry_must_follow_an_attempt(self):
+        with self.assertRaisesRegex(ValueError, "no pending attempt"):
+            self.post(send=True, retry=True)
         self.assertFalse(self.sent)
 
     def test_marker_database_and_unknown_version(self):
