@@ -1,0 +1,58 @@
+name: Bug report / 不具合
+description: Report a reproducible problem using a clean sample / サンプルで再現できる問題を報告
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use English or Japanese. For private data, security problems or a risk of data loss, read SECURITY.md first.
+        日本語・英語のどちらでも歓迎します。機密情報、脆弱性、データ消失の危険がある場合は SECURITY.md を先にお読みください。
+  - type: input
+    id: versions
+    attributes:
+      label: WorldMemo version or commit, UE patch, OS / バージョン・UE・OS
+      placeholder: "0.1.0, UE 5.6.1, Win64"
+    validations:
+      required: true
+  - type: dropdown
+    id: target
+    attributes:
+      label: Where it occurs / 発生環境
+      multiple: true
+      options:
+        - Editor
+        - PIE
+        - Standalone Game
+        - Packaged Development
+        - Shipping
+        - Offline tools / オフラインツール
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / 再現手順
+      description: Include map type, input, language, and relevant settings. / マップ種別、入力、言語、関連設定を含めてください。
+      placeholder: |
+        1. Start WorldMemoLab in Standalone Game.
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected and observed behavior / 期待結果と実際の結果
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Optional redacted evidence / 任意の匿名化済み資料
+      description: Share only a minimal log excerpt or an image from the sample. / サンプルの画像や必要最小限のログ抜粋だけを添付してください。
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy / 共有前の確認
+      options:
+        - label: I removed private notes, paths, identifiers, credentials and private project content. / 非公開メモ、個人パス、識別子、認証情報、非公開素材を除きました。
+          required: true
