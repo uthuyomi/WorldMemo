@@ -1,4 +1,5 @@
-// Executed only in this sample's explicit -WorldMemoLab=bench session.
+// The optional gpu session records the UTC sampling windows for external
+// Windows counters. The regular, uncapped bench does not read the wall clock.
 bool FRun::Bench(double Now)
 {
     static constexpr int32 Sizes[] = {100,1000,10000};
@@ -91,6 +92,7 @@ bool FRun::Bench(double Now)
             bLogged = true;
             Report+=FString::Printf(TEXT("n=%d notebook_first_paint_ms=%.4f\n"),Count,(Now-BeganForPanel)*1000.);
         }
+        if (Frames==45 && Mode==TEXT("gpu")) GpuStart = FDateTime::UtcNow().GetTicks();
         if (Frames>45)
         {
             Samples.Add((Now-Last)*1000.);
@@ -103,6 +105,13 @@ bool FRun::Bench(double Now)
         Last=Now;
         if (Samples.Num()<600) return true;
         if (Phase==1 && !bLogged) { Mark(TEXT("no list paint"),false); return Finish(); }
+        if (GpuStart)
+        {
+            if (GpuWindows.IsEmpty()) GpuWindows = TEXT("count,phase,start_ticks,end_ticks\n");
+            GpuWindows += FString::Printf(TEXT("%d,%s,%lld,%lld\n"), Count, Names[Phase],
+                static_cast<long long>(GpuStart), static_cast<long long>(FDateTime::UtcNow().GetTicks()));
+            GpuStart = 0;
+        }
         Samples.Sort();
         auto Memory = FPlatformMemory::GetStats();
         Benchmark += FString::Printf(TEXT("%d,%s,%d,%.4f,%.4f,%.4f,%.4f,%.4f,%.3f,%.3f\n"),
@@ -116,6 +125,9 @@ bool FRun::Bench(double Now)
         Next = Now+.35;
         if (Scale==3)
         {
+            if (Mode==TEXT("gpu"))
+                Mark(TEXT("sample windows"), FFileHelper::SaveStringToFile(GpuWindows,*(Dir/TEXT("windows.csv")),
+                    FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM));
             Mark(TEXT("benchmark"),FFileHelper::SaveStringToFile(Benchmark,*(Dir/TEXT("timings.csv")),
                 FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM));
             return Finish();

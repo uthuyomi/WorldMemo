@@ -46,6 +46,8 @@ UE5 の[大規模座標系](https://dev.epicgames.com/documentation/en-us/unreal
 
 [World Partition](https://dev.epicgames.com/documentation/en-us/unreal-engine/world-partition-in-unreal-engine) では一時的なストリーミングソースで対象の有効化を要求し、完了を待ちます。通常のストリーミングでは導入先が宣言済みのレベルと照合して読込みと表示を確認します。移動後の領域維持はホストのストリーミングボリュームやプレイヤー側が担当します。視点の一時再現では解除までソースを維持します。マップ相違、安全でない移動先、タイムアウトでは中止します。物理移動の対象は足場がある場所で直立する球・カプセル形状の Pawn に限ります。動的なデータレイヤーや名前が変わる Level Instance、独自重力、移動床、Actor ごとの権限は導入先で個別に確認します。マップの自動切替や任意のアセット読込みは行いません。
 
+[非同期キュー](../../Plugins/WorldMemo/Source/WorldMemoRuntime/Private/WorldMemoRuntime.cpp)が Future を所有します。処理待ちのときだけ Ticker を登録します。解除後にもデリゲートが残ることがあるため、デリゲートには同期オブジェクトを持たせません。`OnEnginePreExit` で新規受付を止め、実行済みの作業を待ち、画面への通知を止めます。画像の圧縮待ちで未着手だった本文は画像なしで書込みを試みます。未保存の下書きや強制終了の復旧には適用されません。
+
 ## 関連ツールとの使い分け
 
 2026年12月28日に資料と掲載情報を調べました。第三者の実装の取り込みや比較ベンチマークは行っていません。

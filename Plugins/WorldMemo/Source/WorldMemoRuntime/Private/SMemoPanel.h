@@ -31,7 +31,6 @@ public:
 private:
     FWorldMemoPanelActions Actions;
     bool bQuick = false, bWorking = false, bComparing = false;
-    double WaitingUntil = 0;
     FWorldMemo Current;
     FWorldMemoQuery Filter;
     TArray<FWorldMemo> Page;
@@ -71,9 +70,11 @@ private:
     void Close();
     bool CanLeave();
     void Change();
+    bool HasComposition() const;
     void Save();
-    EActiveTimerReturnType WaitForPhoto(double, float);
-    void Write();
+#if WITH_DEV_AUTOMATION_TESTS
+    friend class FWorldMemoComposition;
+#endif
     void Load(const FString& Keep = {});
     void DisplayPage(FWorldMemo Chosen, TArray<FString> Maps);
     void OpenDetail(FWorldMemo Note);

@@ -87,7 +87,8 @@ struct FRun
     TWeakObjectPtr<ACameraActor> ExternalCamera;
     bool bPreviousAutoCamera = true;
     TWeakObjectPtr<APawn> Body;
-    FString Dir, Mode, Report, FirstId, Benchmark;
+    FString Dir, Mode, Report, FirstId, Benchmark, GpuWindows;
+    int64 GpuStart = 0;
     FString FirstBody = TEXT("柱と台座の継ぎ目を確認  /  Check the plinth seam");
     FVector Start = FVector::ZeroVector;
     int32 Step = 0, Frames = 0, Scale = 0, Phase = 0;
@@ -188,7 +189,36 @@ struct FRun
         if (!Step && !MovieFrame && GShaderCompilingManager && GShaderCompilingManager->IsCompiling() && Now-Began<100)
             return true;
 #endif
-        if (Mode==TEXT("bench")) return Bench(Now);
+        if (Mode==TEXT("bench") || Mode==TEXT("gpu")) return Bench(Now);
+        if (Mode==TEXT("shutdown"))
+        {
+            if (!Step)
+            {
+                GetMutableDefault<UWorldMemoSettings>()->bAutoCapture = false;
+                FWorldMemoStore Store;
+                FWorldMemoQuery EmptyQuery;
+                TArray<FWorldMemo> EmptyPage;
+                int32 Existing = -1;
+                Mark(TEXT("empty isolated store"), Store.OpenDefault()
+                    && Store.Query(EmptyQuery, EmptyPage, Existing) && Existing == 0);
+                if (!Passed) return Finish();
+                GameFocus();
+                Mark(TEXT("quick entry"), Memo->OpenQuickMemo());
+                if (!Passed) return Finish();
+                Later(.35);
+                return true;
+            }
+            if (!Memo->IsNotebookReady() && Now < Next+12.) return true;
+            Mark(TEXT("quick painted"), Memo->IsNotebookReady());
+            if (!Passed) return Finish();
+            Type(TEXT("終了直前の保存 / Last frame"));
+            Key(EKeys::Enter,true);
+            Mark(TEXT("queued save"), Memo->IsNotebookOpen() && !Memo->IsNotebookReady());
+            Mark(TEXT("queued markers"), Memo->SetMarkersVisible(true));
+            // Exit before another tick. The external check also requires a zero
+            // process exit and the exact committed row in this isolated store.
+            return Finish();
+        }
         if (Mode==TEXT("demo")) return Demo();
         // Wait for the operation being measured. Slow rendering or IO must not
         // turn a delayed widget into an unrelated key press on the next screen.
@@ -492,7 +522,8 @@ void RunFieldLabChecks(UWorld* W)
     if (!FParse::Value(FCommandLine::Get(),TEXT("WorldMemoLab="),Mode)
         || !FParse::Value(FCommandLine::Get(),TEXT("WorldMemoRun="),Run)
         || !FGuid::ParseExact(Run,EGuidFormats::Digits,Guid)
-        || !(Mode==TEXT("record") || Mode==TEXT("reopen") || Mode==TEXT("bench") || Mode==TEXT("demo"))) return;
+        || !(Mode==TEXT("record") || Mode==TEXT("reopen") || Mode==TEXT("bench") || Mode==TEXT("demo")
+            || Mode==TEXT("shutdown") || Mode==TEXT("gpu"))) return;
     auto State=MakeShared<FieldLabChecks::FRun>();
     State->World = W;
     State->Mode = Mode;

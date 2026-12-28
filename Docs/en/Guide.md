@@ -23,6 +23,8 @@ Press **F7** later and search for `left post`. Select Lighting, set severity to 
 
 The shortcuts use unmodified key presses in the focused game viewport. In PIE, F8 may conflict with eject. Remap it before playing, or use your own input action. If a menu, chat box or console has keyboard focus, close it and focus the viewport first. To use a controller, call the [Blueprint nodes](API.md) from your mapping context. Normal movement and look input are blocked while writing. In a networked game the simulation continues.
 
+While Slate reports an active IME composition, Enter, Ctrl+Enter, Ctrl+F and Escape cannot trigger notebook actions. Finish or cancel the candidate in the IME, then save. Wait for the form to close before ending a session. A normal exit tries to finish queued saves, using text alone if a photo is pending. Unsaved drafts are temporary.
+
 ## Find and edit
 
 - **Search** matches literal text, including Japanese, against body, steps, target, actor, component, asset, map path, category, status, assignee, build, id, tags and metadata. Use one substring. The tag box tests a whole tag. Press Enter or Find. Clear the inputs and choose the all-values entries to reset.

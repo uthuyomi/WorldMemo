@@ -18,6 +18,16 @@ Connect your action to **Snapshot**, then promote the return value to a *variabl
 
 See Epic’s [subsystems](https://dev.epicgames.com/documentation/en-us/unreal-engine/programming-subsystems-in-unreal-engine) and [UMG quick start](https://dev.epicgames.com/documentation/en-us/unreal-engine/umg-ui-designer-quick-start-guide-in-unreal-engine). The repository includes a [compiled Blueprint test](../../Plugins/WorldMemo/Source/WorldMemoEditor/Private/Tests/WorldMemoGraphTest.cpp) and the [sample client](../../Source/WorldMemoLab/FieldLabCheck.cpp).
 
+### Check insert and update behavior
+
+| Action | Expected result |
+|---|---|
+| Set Body on the captured Draft to “Check the surface”, add the tag `courtyard` and the Metadata key `lightingPass` with the value `afternoon`. Call Save Memo once. | The call returns true. Read Memo by Id returns Revision 1 and preserves the text, tag and value. |
+| Copy the result to two variables named Old and Working. Set only Working’s Status to `Review` and save Working. | A fresh read returns Revision 2 and the Review status. |
+| Call Save Memo with Old. | The call returns false. Revision 2 is intact. Reload the current record, display the differences and decide which changes to apply. |
+
+Wire a **variable** to the input. Calling Snapshot again on every submit creates a fresh Id and inserts another note. The `ImportObservation` and `RecordObservation` custom events in `WorldMemo.API.CompiledBlueprint` exist only in the generated test graph. Use your own input events in your project.
+
 ## C++ example
 
 Add `PrivateDependencyModuleNames.Add("WorldMemoRuntime");` to the host module constructor in Build.cs. If your public headers expose the types, declare a public dependency. Build the Editor target again. Use these helpers on the game thread in a game module.

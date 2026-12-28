@@ -16,6 +16,7 @@
 #include "Misc/Paths.h"
 #include "UObject/Package.h"
 #include "UObject/StructOnScope.h"
+#include "UObject/UnrealType.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWorldMemoBlueprintExecution, "WorldMemo.API.CompiledBlueprint",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -62,6 +63,30 @@ bool FWorldMemoBlueprintExecution::RunTest(const FString&)
     auto* Input = Call->FindPin(TEXT("JsonFile"));
     if (!Input) return false;
     K2->TrySetDefaultValue(*Input,File);
+    // Exercise the in/out World Memo pin, using the same local subsystem
+    // as a custom UMG form. The test owns this transient Blueprint and store.
+    FGraphNodeCreator<UK2Node_CustomEvent> NewSaveEvent(*Graph);
+    auto* SaveEvent = NewSaveEvent.CreateNode();
+    SaveEvent->CustomFunctionName = TEXT("RecordObservation");
+    SaveEvent->NodePosY = 400;
+    NewSaveEvent.Finalize();
+    auto* SaveTarget = SaveEvent->CreateUserDefinedPin(TEXT("Notebook"), Type, EGPD_Output);
+    FEdGraphPinType RecordType;
+    RecordType.PinCategory = UEdGraphSchema_K2::PC_Struct;
+    RecordType.PinSubCategoryObject = FWorldMemo::StaticStruct();
+    auto* DraftPin = SaveEvent->CreateUserDefinedPin(TEXT("Draft"), RecordType, EGPD_Output);
+    FGraphNodeCreator<UK2Node_CallFunction> NewSave(*Graph);
+    auto* Save = NewSave.CreateNode();
+    Save->SetFromFunction(UWorldMemoSubsystem::StaticClass()->FindFunctionByName(
+        GET_FUNCTION_NAME_CHECKED(UWorldMemoSubsystem, SaveMemo)));
+    Save->NodePosX = 350;
+    Save->NodePosY = 400;
+    NewSave.Finalize();
+    if (!SaveTarget || !DraftPin || !K2->TryCreateConnection(SaveTarget,Save->FindPin(UEdGraphSchema_K2::PN_Self))
+        || !K2->TryCreateConnection(DraftPin,Save->FindPin(TEXT("Note")))
+        || !K2->TryCreateConnection(SaveEvent->FindPin(UEdGraphSchema_K2::PN_Then),Save->FindPin(UEdGraphSchema_K2::PN_Execute)))
+        { AddError(TEXT("Cannot connect Save Memo")); return false; }
+
     FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(BP);
     FKismetEditorUtilities::CompileBlueprint(BP,EBlueprintCompileOptions::SkipGarbageCollection);
     if (!TestTrue(TEXT("Compiled"),BP->GeneratedClass && BP->Status != BS_Error)) return false;
@@ -78,6 +103,35 @@ bool FWorldMemoBlueprintExecution::RunTest(const FString&)
     FWorldMemo Read;
     TestTrue(TEXT("Compiled graph imported note"),Notebook->ReadMemo(N.Id,Read));
     TestEqual(TEXT("Graph preserved Unicode"),Read.Body,N.Body);
+    auto* SaveFn = Receiver->FindFunction(TEXT("RecordObservation"));
+    if (!TestNotNull(TEXT("Save event"),SaveFn)) return false;
+    auto* SaveBook = FindFProperty<FObjectPropertyBase>(SaveFn,TEXT("Notebook"));
+    auto* Draft = FindFProperty<FStructProperty>(SaveFn,TEXT("Draft"));
+    if (!TestTrue(TEXT("Typed save arguments"), SaveBook && Draft && Draft->Struct == FWorldMemo::StaticStruct()))
+        return false;
+    auto InvokeSave = [&](const FWorldMemo& Row)
+    {
+        FStructOnScope SaveArgs(SaveFn);
+        SaveBook->SetObjectPropertyValue_InContainer(SaveArgs.GetStructMemory(),Notebook);
+        *Draft->ContainerPtrToValuePtr<FWorldMemo>(SaveArgs.GetStructMemory()) = Row;
+        Receiver->ProcessEvent(SaveFn, SaveArgs.GetStructMemory());
+    };
+    FWorldMemo Entry;
+    Entry.Id = FWorldMemoStore::NewId();
+    Entry.Body = TEXT("柱の表面を確認 / Check the surface");
+    Entry.Category = TEXT("Material");
+    Entry.Tags.Add(TEXT("courtyard"));
+    Entry.Metadata.Add(TEXT("lightingPass"),TEXT("afternoon"));
+    InvokeSave(Entry);
+    if (!TestTrue(TEXT("Blueprint stored a new record"), Notebook->ReadMemo(Entry.Id,Read))) return false;
+    TestTrue(TEXT("Preserved input struct"), Read.Revision==1 && Read.Body==Entry.Body
+        && Read.Tags==Entry.Tags && Read.Metadata.FindRef(TEXT("lightingPass"))==TEXT("afternoon"));
+    const FWorldMemo Prior = Read;
+    Read.Status = TEXT("Review");
+    InvokeSave(Read);
+    InvokeSave(Prior);
+    if (!TestTrue(TEXT("Read back graph edit"), Notebook->ReadMemo(Entry.Id,Read))) return false;
+    TestTrue(TEXT("Stale graph edit refused"), Read.Status==TEXT("Review") && Read.Revision==2);
     return true;
 }
 #endif

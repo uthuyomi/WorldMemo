@@ -20,6 +20,16 @@ WorldMemo はローカルプレイヤーごとのサブシステムとして動�
 
 参考になる資料は Epic の [Subsystem](https://dev.epicgames.com/documentation/en-us/unreal-engine/programming-subsystems-in-unreal-engine) と [UMG クイックスタート](https://dev.epicgames.com/documentation/en-us/unreal-engine/umg-ui-designer-quick-start-guide-in-unreal-engine) です。このリポジトリには [Blueprint のコンパイル・実行テスト](../../Plugins/WorldMemo/Source/WorldMemoEditor/Private/Tests/WorldMemoGraphTest.cpp) と [サンプルの操作コード](../../Source/WorldMemoLab/FieldLabCheck.cpp) があります。
 
+### 保存と更新をテストする
+
+| 手順 | 想定する結果 |
+|---|---|
+| Snapshot で Draft を作り、Body を「柱の表面を確認」、Tags に `courtyard`、Metadata に `lightingPass` と値 `afternoon` を設定。Save Memo を1回呼ぶ | 戻り値が true。同じ Id を Read Memo で取得すると Revision は1で、本文、タグと値が残ります。 |
+| 読み出した値を Old と Working の2変数にコピーし、Working の Status だけを `Review` に変更して保存 | 再読込すると Revision は2、状態は確認待ちです。 |
+| Old のまま再度 Save Memo を呼ぶ | 戻り値は false。Revision は2のままです。最新の項目を取り直し、異なる部分を表示して反映する変更を選びます。 |
+
+保存には **変数** をつなぎます。イベントのたびに Snapshot を作り直すと新しい Id になり、更新になりません。自動テスト `WorldMemo.API.CompiledBlueprint` の `ImportObservation` と `RecordObservation` はテスト用に作るカスタムイベントです。実プロジェクトでは自分の入力イベントを使えます。
+
 ## C++ の例
 
 利用側モジュールの Build.cs のコンストラクタに `PrivateDependencyModuleNames.Add("WorldMemoRuntime");` を追加します。公開ヘッダーで型を公開する場合は PublicDependencyModuleNames に追加します。Editor ターゲットを再ビルドし、ゲームモジュールのゲームスレッドで次の例を呼び出します。

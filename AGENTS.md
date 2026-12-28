@@ -19,6 +19,8 @@ All module paths below start under `Plugins/WorldMemo/Source/`.
 | Change | Start here | Also review |
 |---|---|---|
 | Shortcut, controller, pause or teardown | WorldMemoRuntime/Private/WorldMemoSubsystem.cpp | MemoUI.cpp, saved focus, ignore counters, travel cancellation |
+| Text composition | MemoComposition.h, MemoUI.cpp | real Slate input contexts, candidate Enter and Escape, WorldMemoInputTest.cpp |
+| Asynchronous work and exit | WorldMemoRuntime.cpp, MemoTasks.h | pre-exit drain, queued text while waiting for a photo, last-frame process checks |
 | Public Blueprint nodes | WorldMemoRuntime/Public/WorldMemoSubsystem.h | matching cpp, API docs, reflection and real graph tests |
 | World observations | MemoCapture.cpp | origin offsets, PIE package normalization, no-pawn camera |
 | Travel | MemoTravel.cpp | map and namespace, authority, provider cleanup, collision, timeout |
@@ -33,7 +35,7 @@ All module paths below start under `Plugins/WorldMemo/Source/`.
 ## Invariants
 
 - Use LocalPlayerSubsystem for the live controller. Only handle the configured unmodified keys in the focused game viewport. Unwind exactly the pause, pointer, focus, input and streaming state you own. Avoid actor scans or DB reads in Tick or OnPaint.
-- World, UObject, texture creation, Slate changes and events stay on the game thread. Pass value snapshots and byte arrays to workers. Create a separate store object per worker. Stores serialize access to the same path through a shared connection. Avoid waiting for a game-thread continuation during shutdown.
+- World, UObject, texture creation, Slate changes and events stay on the game thread. Pass value snapshots and byte arrays to workers. Create a separate store object per worker. Stores serialize access to the same path through a shared connection. Never wait for a game-thread continuation during shutdown. The module owns pending futures. A removed ticker can live longer than the engine event pool, so never let its delegate retain a future. Deferred saves must still work without their photo or widget.
 - No editor headers in Runtime. No shipped tokens, remote SDKs, auto-submit, telemetry, shell commands built from input or hidden screenshot uploads. Preserve the Shipping default and the standalone-only travel guard. Do not turn an asset path into an implicit load request.
 - A failed photo cannot invalidate a text memo. Check dimensions before decompression, bound allocations, restrict names to generated relative keys, and keep imports atomic. Parameterize SQL. Retain unknown-version originals. Never silently overwrite a newer revision.
 - Do not commit installed engine files, Intermediate, Binaries, Saved, databases, personal paths, real-world exports, logs or screenshots of third-party games. Use synthetic fixtures and the sample court. Preserve MIT notices. Separate public source from local build artifacts.
@@ -44,6 +46,8 @@ All module paths below start under `Plugins/WorldMemo/Source/`.
 From the repository root, run `python -m unittest discover -s Tests -v`. Installing `jsonschema` in an isolated Python environment enables the optional Draft 2020-12 check. Run `git diff --check`. Check whether the test runner skipped any cases.
 
 For UE tests use the exact commands in [Verification](Docs/en/Verification.md). Build **WorldMemoLabEditor** and **WorldMemoLab** separately. Run the WorldMemo automation group and a rendered record/reopen pair. A successful compile or headless reflection check does not prove text entry, pixels, focus or cooked behavior. Test a second map, an unavailable floor, a disabled plugin in a host with no hard plugin references, and a Development package when those areas change.
+
+For text entry, keep Enter, Ctrl+Enter, Ctrl+F and Escape from acting on an unfinished IME composition. Cover both multiline body and single-line fields. For changes to queueing, shutdown or storage, run the cooked `shutdown` case from [Verification](Docs/en/Verification.md) in a fresh folder. Wait for the game to exit. Check both the exit code and `Tests/check_lab.py --shutdown`. An in-game PASS line can precede a process crash.
 
 If performance is affected, compare like-for-like 100, 1,000 and 10,000 note sessions on the same machine. Report when frame timing includes readback, shader compilation, editor overhead or competing work. Keep raw traces private if they expose identifiers.
 

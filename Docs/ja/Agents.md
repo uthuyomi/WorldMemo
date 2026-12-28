@@ -95,6 +95,8 @@ python Tools/check_install.py $project --mode editor --json
 
 - 入口は WorldMemoSubsystem、記録は MemoCapture、移動は MemoTravel、一覧は MemoNotebook、画像は MemoImages、保存は WorldMemoStore、入出力は MemoJson と MemoExport です。Editor 専用処理は WorldMemoEditor 内だけに置きます。
 - ワーカーは値とバイト配列だけを受け取り、個別のストアを開きます。正規化したパスが同じなら SQLite 接続を共有し、処理を直列化します。ワールド・Slate・Texture・イベントの操作はゲームスレッドに限定します。終了時にハンドル、フォーカス、入力抑制、ポーズ、ストリーミングを解除します。
+- 日本語入力の変更時には `WorldMemo.Runtime.ImeComposition` で本文と検索欄の変換中・確定後を分けて検証します。OS の候補ウィンドウ、実キーボード、ユーザー辞書は別の試験です。
+- 非同期処理と終了時の変更では、解除済みの Ticker に Future を持たせず、UE の同期機構が有効な間に回収します。画像待ちの本文を画面の寿命に依存させません。[パッケージ試験](Verification.md)の `shutdown` を新しい保存先で実行し、終了コードと `Tests/check_lab.py --shutdown` の両方を確認してください。ログ出力後にも異常終了は起こりえます。
 - データ項目を変更したら型、読み書き、Schema、Examples、変換ツール、テスト、日英両方の資料を確認します。非互換な変更はバージョンと移行手順を用意します。
 - `python -m unittest discover -s Tests -v` と `git diff --check` の後、[実機テスト](Verification.md)を実行します。EditorとGameのビルド、レンダリングありの記録と再起動、パッケージ動作は別の検証です。未実施の項目を成功にしません。
 - 既存プロジェクトへの恒久導入、公開範囲の変更、Issue投稿、スクリーンショットの外部共有は依頼者の指示を確認します。通常の機能にはアカウントやネット接続を要求しません。将来のMCP対応では読み取りを既定とし、対象フォルダー、件数、画像サイズを制限します。

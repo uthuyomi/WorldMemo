@@ -46,6 +46,8 @@ UE5 [large world coordinates](https://dev.epicgames.com/documentation/en-us/unre
 
 [World Partition](https://dev.epicgames.com/documentation/en-us/unreal-engine/world-partition-in-unreal-engine) revisits request activation via a temporary streaming source and wait for completion. Ordinary streaming requests only a matching level already declared by the host and checks load and visibility. After a successful move a host streaming volume or player source must maintain the destination. A preview holds its temporary source until reset. A wrong map, an unsafe destination or a timeout rejects the action. Physical movement is limited to suitable upright sphere or capsule pawns on supporting ground. Runtime data layers, dynamically named Level Instances, custom gravity, moving platforms and actor-specific permissions require host checks. No automatic map travel or arbitrary asset loading is performed.
 
+The [job queue](../../Plugins/WorldMemo/Source/WorldMemoRuntime/Private/WorldMemoRuntime.cpp) owns pending futures. It registers a ticker only while work is outstanding. A removed delegate can outlive engine synchronization objects, so the delegate owns no futures. At `OnEnginePreExit`, the queue stops accepting work, waits for workers and suppresses UI callbacks. Deferred text waiting for image encoding gets a final write attempt without the optional photo. Unsaved drafts and forced process termination are outside this mechanism.
+
 ## Related tools
 
 The following comparisons are based on documentation and listings checked on 2026-12-28. They describe different use cases. No third-party source was incorporated or benchmarked.

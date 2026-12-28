@@ -12,6 +12,11 @@ Candidate for validation. The plugin descriptor and sample report version 0.1.0.
 - A [read-only Win64 installation check](Tools/check_install.py) for source layout, project enablement, Editor manifests and matching DLLs. Diagnostic codes are available in JSON.
 - A source-only test courtyard, C++ and Blueprint checks, rendered workflows, measurement harness, bilingual guides and [instructions for agents](AGENTS.md).
 
+### Fixes during validation
+
+- Protect Japanese IME composition from premature shortcuts in body and filter fields.
+- Drain background jobs before engine teardown. Give a pending save a text-only fallback when image encoding cannot finish before the last tick. A packaged regression checks the process exit status and reads the final commit independently.
+
 ### Before upgrading or sharing
 
 Close writers and copy the whole project-specific store. Keep original field notes, images, timestamps and the migration offset. A duplicate ID is skipped. Inspect the newer record before importing from another branch. Interrupted writes with a nonempty journal require [offline recovery into a new directory](Docs/en/Data.md). Read the [tested matrix and limitations](Docs/en/Verification.md) and [distribution notes](Docs/en/Design.md). Cross-team sync, automatic posting and world-state restoration are outside this release.
@@ -25,5 +30,7 @@ Close writers and copy the whole project-specific store. Keep original field not
 - SQLiteCore で保存し、版の競合を検出します。画像を保存できない場合は本文だけで再試行します。UTF-8 の v1 JSON、Markdown、CSV、ZIP、[スキーマ](Schema/worldmemo-v1.schema.json)、受入検査、移行、復旧、任意の GitHub Issues 連携を用意しました。
 - [Win64 の導入検査](Tools/check_install.py)でソース配置、有効化、Editor の BuildId と DLL を確認できます。診断コードは JSON で取得できます。
 - ソースで生成する中庭、C++ と Blueprint のテスト、画面操作と計測用のサンプル、日英ガイド、[エージェント向け規約](AGENTS.md)を収録します。
+
+検証中の修正として、本文と検索欄の日本語変換中にキー操作がメモの取消や保存に届かないようにしました。終了時には非同期処理を回収し、画像待ちの保存は本文を優先します。最終フレームで保存するパッケージ試験と終了後のファイル検査も追加しました。
 
 更新前には書込みを止めて保存フォルダ全体を退避します。移行元の本文・画像・日時と使用した時差を残してください。同じ ID は無視されます。異なるブランチの内容は新旧を確認してから取り込んでください。中断後に空でないジャーナルがあれば[別の場所に復旧](Docs/ja/Data.md)します。[検証範囲と制限](Docs/ja/Verification.md)、[配布上の注意](Docs/ja/Design.md)も確認してください。チーム間同期、自動投稿、当時のワールド状態の復元は含みません。

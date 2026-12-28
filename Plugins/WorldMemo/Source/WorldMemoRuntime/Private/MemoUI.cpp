@@ -1,5 +1,6 @@
 #include "MemoUI.h"
 #include "SMemoPanel.h"
+#include "MemoComposition.h"
 #include "MemoTasks.h"
 #include "WorldMemoSettings.h"
 #include "Framework/Application/SlateApplication.h"
@@ -246,6 +247,13 @@ void SMemoPanel::Close()
     if (CanLeave() && Actions.Close) Actions.Close();
 }
 
+bool SMemoPanel::HasComposition() const
+{
+    using WorldMemoInput::IsComposing;
+    return IsComposing(Body) || IsComposing(Search) || IsComposing(Tag) || IsComposing(Tags)
+        || IsComposing(Assignee) || IsComposing(Target) || IsComposing(Steps);
+}
+
 FReply SMemoPanel::Key(const FGeometry&, const FKeyEvent& E)
 {
     if (Expanded && Expanded->GetVisibility()==EVisibility::Visible)
@@ -270,6 +278,11 @@ FReply SMemoPanel::Key(const FGeometry&, const FKeyEvent& E)
 
 FReply SMemoPanel::OnPreviewKeyDown(const FGeometry& G, const FKeyEvent& E)
 {
+    // Some platforms forward the same key to Slate while the IME owns it.
+    // Never cancel, insert a newline, move focus or persist a partial candidate.
+    if ((E.GetKey()==EKeys::Escape || E.GetKey()==EKeys::Enter
+        || (E.IsControlDown() && E.GetKey()==EKeys::F)) && HasComposition())
+        return FReply::Handled();
     // Search and tag edits would otherwise consume Escape before the panel.
     if (E.GetKey()==EKeys::Escape || E.IsControlDown() || E.IsCommandDown()) return Key(G,E);
     return FReply::Unhandled();
@@ -279,7 +292,7 @@ FReply SMemoPanel::OnKeyDown(const FGeometry& G, const FKeyEvent& E) { return Ke
 
 void SMemoPanel::Save()
 {
-    if (bWorking || bLoading || !Body || Filter.bTrash || Current.Id.IsEmpty()) return;
+    if (bWorking || bLoading || !Body || Filter.bTrash || Current.Id.IsEmpty() || HasComposition()) return;
     Current.Body = Body->GetText().ToString().TrimStartAndEnd();
     if (Current.Body.IsEmpty() || Current.Body.Len() > 16384)
     {
@@ -299,31 +312,24 @@ void SMemoPanel::Save()
     bWorking = true;
     Body->SetIsReadOnly(true);
     Message(L(TEXT("Saving…"),TEXT("保存中…")));
-    WaitingUntil = FPlatformTime::Seconds()+5.;
-    if (Photo && !Photo->bFailed && !Photo->bReady)
-        RegisterActiveTimer(.03f,FWidgetActiveTimerDelegate::CreateSP(this, &SMemoPanel::WaitForPhoto));
-    else Write();
-}
-
-EActiveTimerReturnType SMemoPanel::WaitForPhoto(double, float)
-{
-    if (!Photo->bFailed && !Photo->bReady && FPlatformTime::Seconds() < WaitingUntil) return EActiveTimerReturnType::Continue;
-    Write();
-    return EActiveTimerReturnType::Stop;
-}
-
-void SMemoPanel::Write()
-{
-    struct FResult { FWorldMemo Note; bool Ok = false; FString Error; };
+    struct FResult
+    {
+        FWorldMemo Note;
+        TSharedPtr<FMemoPhoto> Image;
+        bool Ok = false;
+        FString Error;
+    };
     auto Result = MakeShared<FResult>();
     Result->Note = Current;
-    TSharedPtr<FMemoPhoto> Image = Photo && Photo->bReady ? Photo : nullptr;
-    MemoTasks::Run([Result,Image,Loc=FMemoLocation::Current()]()
+    // The widget may be destroyed before the encoding callback. Hand the save
+    // to the queue now. Work also succeeds without a pending image at shutdown.
+    MemoTasks::Run([Result,Loc=FMemoLocation::Current()]()
     {
         FWorldMemoStore Store;
         if (Loc.Connect(Store))
         {
-            if (Image) Result->Ok = Store.PutWithImage(Result->Note,Image->Relative,Image->Bytes);
+            if (const auto& Image = Result->Image)
+                Result->Ok = Store.PutWithImage(Result->Note,Image->Relative,Image->Bytes);
             if (!Result->Ok) Result->Ok = Store.Put(Result->Note);
         }
         Result->Error = Store.Error();
@@ -349,5 +355,11 @@ void SMemoPanel::Write()
             S->Load(Result->Note.Id);
             S->Message(S->L(TEXT("Saved"),TEXT("保存しました")));
         }
+    }, [Result,Slot=Photo,Until=FPlatformTime::Seconds()+5.]()
+    {
+        if (!Slot || Slot->bFailed) return true;
+        if (!Slot->bReady) return FPlatformTime::Seconds() >= Until;
+        Result->Image = Slot;
+        return true;
     });
 }

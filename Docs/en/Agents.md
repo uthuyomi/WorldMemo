@@ -94,3 +94,7 @@ Choose `--mode source` before compiling. When `ok` is false, report the `code` a
 ## Maintaining integrations
 
 Use JSON for lossless reads, Markdown for review and CSV for tables. The database is an internal implementation. Prefer the public [C++ and Blueprint APIs](API.md) for writes. If you must migrate, create a fresh namespace and validate a second import. Any future MCP or CLI adapter should expose read-only tools by default, restrict input roots, bound rows and images, and keep publishing behind a human confirmation. Run the offline adapter tests with fake transport. Never paste a login token or an unredacted crash log into a prompt.
+
+For input changes run `WorldMemo.Runtime.ImeComposition` against multiline and single-line controls. Distinguish a simulated Slate composition from a native candidate window, hardware keyboard or user dictionary test.
+
+For lifecycle changes keep futures out of ticker delegates. Release jobs before engine synchronization objects go away. A queued save must survive a disappearing widget and may have to commit without a photo. Run the packaged `shutdown` case from [Verification](Verification.md) under a new ID. Verify both the process exit status and `Tests/check_lab.py --shutdown`. A successful log entry can precede a crash.

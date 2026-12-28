@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read a completed sample run and verify the persisted files outside Unreal Engine."""
 import argparse
+from contextlib import contextmanager
 import csv
 import hashlib
 import json
@@ -54,9 +55,9 @@ def check_export(directory):
     return note
 
 
-def recovery_snapshot(root):
-    """Compare the full logical store, including trash, media and revision history."""
-    base = root / "data" / PROJECT
+@contextmanager
+def open_store(base):
+    """Inspect only a finished run. Never initiate journal recovery in place."""
     dbfile = (base/"worldmemo.sqlite").resolve(strict=True)
     for suffix in ("-journal", "-wal"):
         sidecar = Path(str(dbfile)+suffix)
@@ -67,15 +68,41 @@ def recovery_snapshot(root):
         require(db.execute("PRAGMA quick_check").fetchall()==[("ok",)], "integrity")
         require(db.execute("PRAGMA user_version").fetchone()==(2,), "store format")
         require(db.execute("SELECT project FROM settings").fetchall()==[(PROJECT,)], "test project")
+        recover.check_marker_index(db)
+        yield db
+    finally:
+        db.close()
+
+
+def check_shutdown(root):
+    """Check data after the caller has waited for the process to exit cleanly."""
+    count = check_messages(root/"shutdown"/"result.txt", [
+        "empty isolated store", "quick entry", "quick painted", "queued save", "queued markers"])
+    base = root / "data" / PROJECT
+    require(list((root/"data").glob("*/worldmemo.sqlite")) == [base/"worldmemo.sqlite"], "store count")
+    with open_store(base) as db:
+        rows = db.execute("SELECT id, rev, payload, trash FROM notes").fetchall()
+        require(len(rows) == 1, "last-frame row count")
+        uid, rev, payload, trash = rows[0]
+        note = json.loads(payload, object_pairs_hook=inbox.unique)
+        inbox.validate(('{"schemaVersion":1,"notes":[' + payload + ']}').encode(), PROJECT)
+        require(note["id"] == uid and note["revision"] == rev == 1 and trash == 0, "last-frame revision")
+        require(note["body"] == "終了直前の保存 / Last frame", "last-frame body")
+        require(note["hasCamera"] and note["hasPlayer"] and not note["images"], "last-frame snapshot")
+        require(db.execute("SELECT count(*) FROM media").fetchone() == (0,), "unexpected media")
+    print(f"PASS {count} shutdown checks, final Unicode save, SQLite and markers")
+
+
+def recovery_snapshot(root):
+    """Compare the full logical store, including trash, media and revision history."""
+    base = root / "data" / PROJECT
+    with open_store(base) as db:
         require(db.execute("SELECT count(*) FROM notes WHERE trash=0").fetchone()==(1,), "fixture")
         require(not db.execute("SELECT name FROM sqlite_master WHERE name='scratch'").fetchone(),
                 "uncommitted table survived")
-        recover.check_marker_index(db)
         records = tuple(db.execute("SELECT * FROM notes ORDER BY id"))
         markers = tuple(db.execute("SELECT * FROM marker_points ORDER BY id"))
         media = tuple(db.execute("SELECT * FROM media ORDER BY path"))
-    finally:
-        db.close()
     photos = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (base/"images").iterdir()
               if p.is_file() and not p.is_symlink()}
     require(photos, "missing test photos")
@@ -109,16 +136,7 @@ def check_run(root, reopen):
     exports = list((base/"exports").glob("WorldMemo-*"))
     require(len(exports)==1, "expected one sample bundle")
     note = check_export(exports[0])
-    dbfile = (base/"worldmemo.sqlite").resolve(strict=True)
-    for suffix in ("-journal", "-wal"):
-        sidecar = Path(str(dbfile)+suffix)
-        require(not sidecar.exists() or not sidecar.stat().st_size, "active or interrupted store")
-    db = sqlite3.connect(dbfile.as_uri()+"?mode=ro&immutable=1", uri=True)
-    try:
-        db.execute("PRAGMA trusted_schema=OFF")
-        require(db.execute("PRAGMA quick_check").fetchall() == [("ok",)], "integrity")
-        require(db.execute("PRAGMA user_version").fetchone()==(2,), "database upgrade")
-        recover.check_marker_index(db)
+    with open_store(base) as db:
         records = db.execute("SELECT payload FROM notes WHERE trash=0").fetchall()
         require(len(records)==1, "active note count")
         current = json.loads(records[0][0])
@@ -136,8 +154,6 @@ def check_run(root, reopen):
         require(len(free)==1 and not free[0]["hasPlayer"] and free[0]["hasCamera"]
                 and abs(free[0]["fov"]-67)<.2, "missing free camera")
         require(any(n["body"] == "Fallback no image" and not n["images"] for n in trash), "fallback")
-    finally:
-        db.close()
     print(f"PASS {count} engine checks, 7 screenshots, SQLite, images, JSON, Markdown, CSV and ZIP")
 
 
@@ -147,9 +163,12 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--recovered-from", type=Path, help="compare a recovered run to its original record run")
     mode.add_argument("--without-reopen", action="store_true", help="skip the second process result")
+    mode.add_argument("--shutdown", action="store_true", help="check the last-frame save after a clean exit")
     args = parser.parse_args()
     try:
-        if args.recovered_from:
+        if args.shutdown:
+            check_shutdown(args.run_directory)
+        elif args.recovered_from:
             check_recovery(args.recovered_from, args.run_directory)
         else:
             check_run(args.run_directory, not args.without_reopen)

@@ -17,6 +17,9 @@ struct FMemoLocation
 namespace MemoTasks
 {
     // The task owns only plain data. Continuations execute on the game thread.
-    void Run(TUniqueFunction<void()> Work, TUniqueFunction<void()> Done);
+    // Optional CanStart checks plain data on the game thread until it's ready.
+    // During shutdown deferred Work must be able to run without its optional data.
+    void Run(TUniqueFunction<void()> Work, TUniqueFunction<void()> Done,
+             TUniqueFunction<bool()> CanStart = nullptr);
     void Drain();
 }
