@@ -1,0 +1,160 @@
+"""Offline contract tests. Run from the repository root with python -m unittest discover -s Tests."""
+from contextlib import redirect_stdout
+import hashlib
+import io
+import json
+from pathlib import Path
+import sqlite3
+import tempfile
+import unittest
+
+from Tools import issue, migrate
+
+ROOT = Path(__file__).resolve().parents[1]
+SAMPLE = json.loads((ROOT/"Examples/notes.json").read_text("utf8"))["notes"][0]
+
+
+class Exchange(unittest.TestCase):
+    def test_schema_matches_producer(self):
+        schema = json.loads((ROOT/"Schema/worldmemo-v1.schema.json").read_text("utf8"))
+        fields = set(schema["$defs"]["note"]["required"])
+        self.assertSetEqual(fields, set(SAMPLE))
+        cpp = (ROOT/"Plugins/WorldMemo/Source/WorldMemoRuntime/Private/MemoJson.cpp").read_text("utf8")
+        for key in fields:
+            self.assertIn('TEXT("' + key + '")', cpp)
+
+    def test_sample_schema(self):
+        try:
+            import jsonschema
+        except ImportError:
+            self.skipTest("install jsonschema to run the optional standards check")
+        schema = json.loads((ROOT/"Schema/worldmemo-v1.schema.json").read_text("utf8"))
+        validator = jsonschema.Draft202012Validator(schema, format_checker=jsonschema.FormatChecker())
+        validator.validate(dict(schemaVersion=1, notes=[SAMPLE]))
+        for patch in ({"id":"not-valid"}, {"body":" "}, {"severity":6}, {"images":["images/../private.png"]},
+                      {"camera":[1,2]}, {"schemaVersion":2}, {"tags":["a","a"]}):
+            self.assertFalse(validator.is_valid(dict(schemaVersion=1, notes=[{**SAMPLE, **patch}])))
+
+    def test_no_editor_dependency_in_runtime(self):
+        source = ROOT/"Plugins/WorldMemo/Source/WorldMemoRuntime"
+        for file in source.rglob("*"):
+            if file.suffix in (".cs", ".h", ".cpp"):
+                contents = file.read_text("utf8")
+                for dependency in ('"UnrealEd"', '"Editor.h"', '"LevelEditor"', '"HTTP"', '"Sockets"'):
+                    self.assertNotIn(dependency, contents, file.name)
+
+    def test_migration_is_repeatable_and_read_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            src = base / "input" / "example"
+            src.mkdir(parents=True)
+            text = src / "メモ.txt"
+            text.write_text("""Field
+段差
+次の行
+────────────────────
+記録日時　2025/04/11  01:00:01
+視線　画角 83.00°
+版　0.1
+プレイヤー中心（UE cm）　X=100 Y=2 Z=-60
+カメラ（UE cm）　X=100 Y=2 Z=10
+カメラ回転（度）　Pitch=0 Yaw=3 Roll=-1
+識別名　fixture
+""", encoding="utf-8-sig")
+            digest = hashlib.sha256(text.read_bytes()).digest()
+            notes = []
+            for sub in ("one", "two"):
+                dest = base/sub
+                self.assertEqual(migrate.stage(src.parent,dest,"demo","/Game/Map",540), (1,0))
+                note = json.loads((dest/"inbox/notes.json").read_text("utf8"))["notes"][0]
+                self.assertEqual(note["body"], "段差\n次の行")
+                self.assertEqual(note["createdUtc"], "2025-04-10T16:00:01.000Z")
+                self.assertEqual(note["player"], [100,2,-60])
+                self.assertFalse(note["hasHit"])
+                self.assertSetEqual(set(note),set(SAMPLE))
+                notes.append(note)
+            self.assertEqual(notes[0], notes[1])
+            self.assertEqual(digest, hashlib.sha256(text.read_bytes()).digest())
+            with self.assertRaises(ValueError):
+                migrate.stage(src.parent,base/"one","demo","/Game/Map",540)
+            with self.assertRaises(ValueError):
+                migrate.stage(src.parent,src/"output","demo","/Game/Map",540)
+
+
+class Issues(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        self.db.executescript("PRAGMA user_version=1; CREATE TABLE notes(id,rev,payload,previous,updated,trash);")
+        self.uid = SAMPLE["id"]
+        self.db.execute("INSERT INTO notes VALUES (?,?,?,NULL,'',0)",(self.uid,1,json.dumps(SAMPLE)))
+        self.db.commit()
+        self.sent = []
+        self.repo = "example/level"
+        self.url = "https://github.com/example/level/issues/42"
+
+    def tearDown(self):
+        self.db.close()
+
+    def transport(self,repo,data):
+        self.sent.append((repo,data))
+        return self.url
+
+    def post(self, **kw):
+        params = {"transport":self.transport, "confirm":lambda _: "POST " + self.repo + " " + self.uid[:8]}
+        params.update(kw)
+        with redirect_stdout(io.StringIO()):
+            return issue.submit(self.db,self.uid,self.repo,["bug"],**params)
+
+    def test_preview_and_cancel(self):
+        self.post()
+        self.post(send=True,confirm=lambda _: "")
+        self.assertFalse(self.sent)
+
+    def test_confirm_once(self):
+        for _ in range(2):
+            self.assertEqual(self.post(send=True),self.url)
+        self.assertEqual(len(self.sent),1)
+        data = self.sent[0][1]
+        self.assertEqual(data["labels"],["bug"])
+        self.assertNotIn("metadata",data["body"])
+        self.assertIn("worldmemo:"+self.uid,data["body"])
+        stored = self.db.execute("SELECT rev,payload FROM notes").fetchone()
+        self.assertEqual(stored[0],2)
+        self.assertEqual(json.loads(stored[1])["issueUrl"],self.url)
+
+    def test_uncertain_result_requires_reconciliation(self):
+        def lost(*_):
+            raise TimeoutError()
+        with self.assertRaises(TimeoutError):
+            self.post(send=True,transport=lost)
+        with self.assertRaises(RuntimeError):
+            self.post(send=True)
+        self.assertEqual(self.post(recover=self.url),self.url)
+        self.assertFalse(self.sent)
+
+    def test_retry_needs_new_confirmation(self):
+        with self.assertRaises(TimeoutError):
+            self.post(send=True,transport=lambda *_: (_ for _ in ()).throw(TimeoutError()))
+        self.post(send=True,retry=True)
+        self.assertFalse(self.sent)
+        self.post(send=True,retry=True,confirm=lambda _: "RETRY "+self.repo+" "+self.uid[:8])
+        self.assertEqual(len(self.sent),1)
+
+    def test_no_switch_after_preview(self):
+        def change(_):
+            self.db.execute("UPDATE notes SET rev=2")
+            self.db.commit()
+            return "POST "+self.repo+" "+self.uid[:8]
+        with self.assertRaises(RuntimeError):
+            self.post(send=True,confirm=change)
+        self.assertFalse(self.sent)
+
+    def test_bad_destination(self):
+        self.repo = "../org/repo"
+        with self.assertRaises(ValueError):
+            self.post(send=True)
+        self.assertFalse(self.sent)
+
+
+if __name__ == "__main__":
+    unittest.main()

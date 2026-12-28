@@ -1,0 +1,32 @@
+{
+  "FileVersion": 3,
+  "Version": 1,
+  "VersionName": "0.1.0",
+  "FriendlyName": "WorldMemo",
+  "Description": "Offline spatial notes, screenshots and level inspection for playtests.",
+  "Category": "Developer Tools",
+  "CreatedBy": "WorldMemo contributors",
+  "DocsURL": "https://github.com/uthuyomi/WorldMemo",
+  "SupportURL": "https://github.com/uthuyomi/WorldMemo/issues",
+  "EnabledByDefault": false,
+  "CanContainContent": false,
+  "IsBetaVersion": true,
+  "Modules": [
+    {
+      "Name": "WorldMemoRuntime",
+      "Type": "Runtime",
+      "LoadingPhase": "Default"
+    },
+    {
+      "Name": "WorldMemoEditor",
+      "Type": "Editor",
+      "LoadingPhase": "PostEngineInit"
+    }
+  ],
+  "Plugins": [
+    {
+      "Name": "SQLiteCore",
+      "Enabled": true
+    }
+  ]
+}

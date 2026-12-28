@@ -1,0 +1,264 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/uthuyomi/WorldMemo/raw/main/Schema/worldmemo-v1.schema.json",
+  "title": "WorldMemo v1 exchange",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "notes"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "notes": {
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "$ref": "#/$defs/note"
+      }
+    }
+  },
+  "$defs": {
+    "note": {
+      "type": "object",
+      "required": [
+        "schemaVersion",
+        "id",
+        "revision",
+        "createdUtc",
+        "updatedUtc",
+        "project",
+        "map",
+        "mapName",
+        "level",
+        "body",
+        "category",
+        "status",
+        "severity",
+        "assignee",
+        "tags",
+        "steps",
+        "target",
+        "hasPlayer",
+        "player",
+        "playerRotation",
+        "hasCamera",
+        "camera",
+        "cameraRotation",
+        "fov",
+        "hasHit",
+        "hit",
+        "actor",
+        "component",
+        "asset",
+        "engineVersion",
+        "projectVersion",
+        "build",
+        "images",
+        "issueUrl",
+        "metadata"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483646
+        },
+        "createdUtc": {
+          "type": "string",
+          "maxLength": 40,
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "updatedUtc": {
+          "type": "string",
+          "maxLength": 40,
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "project": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[^./\\\\:\\s]+$"
+        },
+        "map": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "mapName": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "level": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "body": {
+          "type": "string",
+          "maxLength": 16384,
+          "pattern": "\\S"
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "status": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "severity": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5
+        },
+        "assignee": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "tags": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[^\\r\\n]+$"
+          }
+        },
+        "steps": {
+          "type": "string",
+          "maxLength": 8192
+        },
+        "target": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "hasPlayer": {
+          "type": "boolean"
+        },
+        "player": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -1000000000000,
+            "maximum": 1000000000000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "playerRotation": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -360000,
+            "maximum": 360000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "hasCamera": {
+          "type": "boolean"
+        },
+        "camera": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -1000000000000,
+            "maximum": 1000000000000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "cameraRotation": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -360000,
+            "maximum": 360000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "fov": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 180
+        },
+        "hasHit": {
+          "type": "boolean"
+        },
+        "hit": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -1000000000000,
+            "maximum": 1000000000000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "actor": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "component": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "asset": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "engineVersion": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "projectVersion": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "build": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "images": {
+          "type": "array",
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^images/(?!0{32}\\.)[0-9a-f]{32}\\.(png|jpg)$"
+          }
+        },
+        "issueUrl": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "metadata": {
+          "type": "object",
+          "maxProperties": 64,
+          "propertyNames": {
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "additionalProperties": {
+            "type": "string",
+            "maxLength": 2048
+          }
+        }
+      }
+    }
+  }
+}

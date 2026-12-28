@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 1,
+  "notes": [
+    {
+      "schemaVersion": 1,
+      "id": "71c7ab869dfb469a995cae1af47fa912",
+      "revision": 1,
+      "createdUtc": "2026-01-04T09:20:00.000Z",
+      "updatedUtc": "2026-01-04T10:13:00.000Z",
+      "project": "7bb9bc10f5b74988ab66d86dae40b519",
+      "map": "/Engine/Maps/Entry",
+      "mapName": "Entry",
+      "level": "/Engine/Maps/Entry",
+      "body": "Check the clearance below the brass sphere.\n球の下の隙間を確認。",
+      "category": "Architecture",
+      "status": "Open",
+      "severity": 2,
+      "assignee": "",
+      "tags": [
+        "court",
+        "spacing"
+      ],
+      "steps": "Start in the sample. Face the sculpture.",
+      "target": "Court sculpture",
+      "hasPlayer": true,
+      "player": [
+        -980,
+        0,
+        155
+      ],
+      "playerRotation": [
+        0,
+        0,
+        0
+      ],
+      "hasCamera": true,
+      "camera": [
+        -980,
+        0,
+        155
+      ],
+      "cameraRotation": [
+        -4,
+        0,
+        0
+      ],
+      "fov": 90,
+      "hasHit": false,
+      "hit": [
+        0,
+        0,
+        0
+      ],
+      "actor": "",
+      "component": "",
+      "asset": "",
+      "engineVersion": "5.6.1",
+      "projectVersion": "0.1.0",
+      "build": "Example",
+      "images": [],
+      "issueUrl": "",
+      "metadata": {
+        "source": "synthetic"
+      }
+    }
+  ]
+}

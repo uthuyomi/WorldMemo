@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>WorldMemo</title>
+  <rect width="128" height="128" rx="26" fill="#111d2b"/>
+  <path fill="#26445b" d="m13 82 32-12 38 12 32-12v32l-32 12-38-12-32 12Z"/>
+  <path fill="#38637a" d="m13 82 32-12v32l-32 12Zm70 0 32-12v32l-32 12Z"/>
+  <path fill="#68e6bf" d="M64 13c-20 0-36 15-36 35 0 22 26 45 36 55 10-10 36-33 36-55 0-20-16-35-36-35Z"/>
+  <path fill="#111d2b" d="M46 32h36v25L69 70H46z"/>
+  <path fill="#ffbf65" d="M69 57h13L69 70Z"/>
+  <path stroke="#68e6bf" stroke-width="4" stroke-linecap="round" d="M55 42h18m-18 9h12"/>
+</svg>

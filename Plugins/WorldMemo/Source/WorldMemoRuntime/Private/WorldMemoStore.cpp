@@ -1,0 +1,293 @@
+#include "WorldMemoStore.h"
+#include "MemoStoreInternal.h"
+#include "MemoJson.h"
+#include "WorldMemoSettings.h"
+#include "GeneralProjectSettings.h"
+#include "HAL/FileManager.h"
+#include "Misc/App.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Serialization/JsonSerializer.h"
+
+using EMemoStep = ESQLitePreparedStatementStepResult;
+
+namespace WorldMemoStorage
+{
+static bool SafeKey(const FString& Value)
+{
+    if (Value.IsEmpty() || Value.Len() > 128) return false;
+    for (TCHAR C : Value) if (!FChar::IsAlnum(C) && C != '_' && C != '-') return false;
+    return true;
+}
+
+static FString SearchText(const FWorldMemo& N)
+{
+    TArray<FString> Fields = { N.Body, N.Steps, N.Target, N.Actor, N.Component, N.Asset, N.Map,
+        N.Category, N.Status, N.Assignee, N.Build, N.Id, FString::Join(N.Tags, TEXT(" ")) };
+    FString S = FString::Join(Fields, TEXT("\n"));
+    for (const auto& P : N.Metadata) S += TEXT("\n") + P.Key + TEXT(" ") + P.Value;
+    return S.ToLower();
+}
+
+static bool DiskRoom(const FString& Path, int64 Bytes)
+{
+    uint64 Total = 0, Free = 0;
+    return !FPlatformMisc::GetDiskTotalAndFreeSpace(*Path, Total, Free)
+        || (Free > uint64(Bytes) + 8 * 1024 * 1024);
+}
+}
+
+FWorldMemoStore::FWorldMemoStore() : Impl(MakeUnique<FImpl>()) {}
+FWorldMemoStore::~FWorldMemoStore() = default;
+FString FWorldMemoStore::Root() const { return Impl->Path; }
+FString FWorldMemoStore::Error() const { return Impl->Message; }
+FString FWorldMemoStore::NewId() { return FGuid::NewGuid().ToString(EGuidFormats::Digits).ToLower(); }
+
+FString FWorldMemoStore::ProjectKey()
+{
+    FString Key = GetDefault<UWorldMemoSettings>()->ProjectKey;
+    if (WorldMemoStorage::SafeKey(Key)) return Key;
+    const auto* Settings = GetDefault<UGeneralProjectSettings>();
+    return Settings->ProjectID.IsValid() ? Settings->ProjectID.ToString(EGuidFormats::Digits).ToLower() : FString(FApp::GetProjectName());
+}
+
+FString FWorldMemoStore::DefaultRoot()
+{
+    FString Base = GetDefault<UWorldMemoSettings>()->StorageRoot.Path;
+    if (Base.IsEmpty()) Base = FPaths::ProjectSavedDir() / TEXT("WorldMemo");
+    return FPaths::ConvertRelativePathToFull(Base / ProjectKey());
+}
+
+bool FWorldMemoStore::OpenDefault()
+{
+    const auto* Config = GetDefault<UWorldMemoSettings>();
+    return Config->Active() && Open(DefaultRoot(), ProjectKey(), Config->QuotaMiB);
+}
+
+bool FWorldMemoStore::Open(const FString& Directory, const FString& Project, int32 QuotaMiB)
+{
+    Impl->bReady = false;
+    if (Directory.IsEmpty() || !WorldMemoStorage::SafeKey(Project)) return false;
+    Impl = MakeUnique<FImpl>();
+    auto& I = *Impl;
+    I.Path = FPaths::ConvertRelativePathToFull(Directory);
+    I.Project = Project;
+    I.Quota = int64(FMath::Clamp(QuotaMiB, 8, 65536)) * 1024 * 1024;
+    if (!IFileManager::Get().MakeDirectory(*I.Path, true)
+        || !I.DB.Open(*(I.Path / TEXT("worldmemo.sqlite")))) return I.Fail(TEXT("open"));
+    int32 Version = -1;
+    if (!I.Sql(TEXT("PRAGMA busy_timeout=750")) || !I.Sql(TEXT("PRAGMA trusted_schema=OFF"))
+        || !I.Sql(TEXT("PRAGMA synchronous=FULL")) || !I.DB.GetUserVersion(Version)
+        || Version < 0 || Version > 1) return I.Fail(TEXT("version"));
+    if (!Version)
+    {
+        if (!I.Sql(TEXT("BEGIN IMMEDIATE"))) return I.Fail(TEXT("busy"));
+        bool bOk = I.Sql(TEXT("CREATE TABLE IF NOT EXISTS settings(project TEXT PRIMARY KEY)"))
+            && I.Sql(TEXT("CREATE TABLE IF NOT EXISTS notes(id TEXT PRIMARY KEY, rev INTEGER NOT NULL, payload TEXT NOT NULL,"
+                "previous TEXT, created TEXT, updated TEXT, category TEXT, status TEXT, tags TEXT, map TEXT, "
+                "severity INTEGER, x REAL, y REAL, z REAL, search TEXT, trash INTEGER DEFAULT 0)"))
+            && I.Sql(TEXT("CREATE INDEX IF NOT EXISTS recent ON notes(trash,updated DESC,id)"))
+            && I.Sql(TEXT("CREATE INDEX IF NOT EXISTS place ON notes(trash,map,x,y)"))
+            && I.Sql(TEXT("CREATE TABLE IF NOT EXISTS media(path TEXT PRIMARY KEY, bytes INTEGER NOT NULL)"));
+        FSQLitePreparedStatement Set(I.DB, TEXT("INSERT INTO settings VALUES(?)"));
+        bOk = bOk && Set.SetBindingValueByIndex(1, Project) && Set.Execute() && I.DB.SetUserVersion(1);
+        if (!I.Finish(bOk)) return I.Fail(TEXT("schema"));
+    }
+    FSQLitePreparedStatement Check(I.DB, TEXT("SELECT project FROM settings"));
+    FString Stored;
+    if (Check.Step() != EMemoStep::Row || !Check.GetColumnValueByIndex(0, Stored)
+        || Stored != Project || Check.Step() != EMemoStep::Done)
+        return I.Fail(TEXT("project"));
+    I.bReady = true;
+    return true;
+}
+
+bool FWorldMemoStore::FImpl::Finish(bool bOk)
+{
+    if (bOk && Sql(TEXT("COMMIT"))) return true;
+    Sql(TEXT("ROLLBACK"));
+    if (Message.IsEmpty()) Message = TEXT("write");
+    return false;
+}
+
+bool FWorldMemoStore::FImpl::HasRoom(int64 Extra)
+{
+    FSQLitePreparedStatement Use(DB, TEXT("SELECT (SELECT page_count FROM pragma_page_count) * "
+        "(SELECT page_size FROM pragma_page_size) + COALESCE(SUM(bytes),0) FROM media"));
+    int64 Size = 0;
+    return (Use.Step() == EMemoStep::Row && Use.GetColumnValueByIndex(0, Size) && Size + Extra <= Quota
+        && WorldMemoStorage::DiskRoom(Path, Extra)) || Fail(TEXT("quota"));
+}
+
+bool FWorldMemoStore::FImpl::Write(FWorldMemo& N, bool bImport)
+{
+    if (N.Project.IsEmpty()) N.Project = Project;
+    if (N.Project != Project || N.Revision < 0 || N.Revision >= MAX_int32 - 1) return Fail(TEXT("project"));
+    const int32 Previous = N.Revision;
+    if (!bImport)
+    {
+        if (N.Id.IsEmpty()) N.Id = FWorldMemoStore::NewId();
+        N.Body.TrimStartAndEndInline();
+        N.UpdatedUtc = FDateTime::UtcNow().ToIso8601();
+        if (N.CreatedUtc.IsEmpty()) N.CreatedUtc = N.UpdatedUtc;
+        ++N.Revision;
+    }
+    else N.Revision = FMath::Max(1, Previous);
+    FWorldMemo Checked;
+    if (!WorldMemoJson::Read(WorldMemoJson::Write(N), Checked)) return Fail(TEXT("invalid"));
+    const FString Payload = FWorldMemoStore::Encode(N);
+    if (Payload.IsEmpty() || Payload.Len() > 524288) return Fail(TEXT("invalid"));
+    const bool bUpdate = !bImport && Previous > 0;
+    const TCHAR* SQL = bUpdate
+        ? TEXT("UPDATE notes SET previous=payload,rev=?1,payload=?2,created=?3,updated=?4,category=?5,status=?6,"
+            "tags=?7,map=?8,severity=?9,x=?10,y=?11,z=?12,search=?13 WHERE id=?14 AND rev=?15 AND trash=0")
+        : TEXT("INSERT INTO notes(rev,payload,created,updated,category,status,tags,map,severity,x,y,z,search,id) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+    FSQLitePreparedStatement St(DB, SQL);
+    const FVector P = N.bHasPlayer ? N.Player : N.Camera;
+    if (!St.SetBindingValueByIndex(1, N.Revision) || !St.SetBindingValueByIndex(2, Payload)
+        || !St.SetBindingValueByIndex(3, N.CreatedUtc) || !St.SetBindingValueByIndex(4, N.UpdatedUtc)
+        || !St.SetBindingValueByIndex(5, N.Category) || !St.SetBindingValueByIndex(6, N.Status)
+        || !St.SetBindingValueByIndex(7, TEXT("\n") + FString::Join(N.Tags, TEXT("\n")).ToLower() + TEXT("\n"))
+        || !St.SetBindingValueByIndex(8, N.Map) || !St.SetBindingValueByIndex(9, N.Severity)
+        || !St.SetBindingValueByIndex(10, P.X) || !St.SetBindingValueByIndex(11, P.Y)
+        || !St.SetBindingValueByIndex(12, P.Z) || !St.SetBindingValueByIndex(13, WorldMemoStorage::SearchText(N))
+        || !St.SetBindingValueByIndex(14, N.Id) || (bUpdate && !St.SetBindingValueByIndex(15, Previous))
+        || !St.Execute()) return Fail(TEXT("conflict"));
+    FSQLitePreparedStatement Changed(DB, TEXT("SELECT changes()"));
+    int32 Count = 0;
+    return (Changed.Step() == EMemoStep::Row && Changed.GetColumnValueByIndex(0, Count) && Count == 1)
+        || Fail(TEXT("conflict"));
+}
+
+bool FWorldMemoStore::Put(FWorldMemo& Note)
+{
+    auto& I = *Impl;
+    I.Message.Reset();
+    if (!I.bReady || !I.Sql(TEXT("BEGIN IMMEDIATE"))) return I.Fail(TEXT("busy"));
+    FWorldMemo Copy = Note;
+    if (!I.Finish(I.Write(Copy, false) && I.HasRoom(0))) return false;
+    Note = MoveTemp(Copy);
+    return true;
+}
+
+bool FWorldMemoStore::Find(const FString& Id, FWorldMemo& Note, bool bTrash)
+{
+    if (!Impl->bReady) return false;
+    FSQLitePreparedStatement Get(Impl->DB, TEXT("SELECT payload FROM notes WHERE id=? AND trash=?"));
+    FString Payload;
+    return Get.SetBindingValueByIndex(1, Id) && Get.SetBindingValueByIndex(2, int32(bTrash))
+        && Get.Step() == EMemoStep::Row && Get.GetColumnValueByIndex(0, Payload) && Decode(Payload, Note)
+        && Note.Project == Impl->Project && Note.Id == Id;
+}
+
+bool FWorldMemoStore::Trash(const FWorldMemo& N, bool bRestore)
+{
+    auto& I = *Impl;
+    if (!I.bReady || N.Project != I.Project) return false;
+    FSQLitePreparedStatement St(I.DB, TEXT("UPDATE notes SET trash=? WHERE id=? AND rev=? AND trash=?"));
+    if (!St.SetBindingValueByIndex(1, int32(!bRestore)) || !St.SetBindingValueByIndex(2, N.Id)
+        || !St.SetBindingValueByIndex(3, N.Revision) || !St.SetBindingValueByIndex(4, int32(bRestore))
+        || !St.Execute()) return I.Fail(TEXT("write"));
+    FWorldMemo Check;
+    return Find(N.Id, Check, !bRestore) && Check.Revision == N.Revision;
+}
+
+bool FWorldMemoStore::Undo(const FWorldMemo& N)
+{
+    if (!Impl->bReady) return false;
+    FWorldMemo Old;
+    {
+        FSQLitePreparedStatement Get(Impl->DB, TEXT("SELECT previous FROM notes WHERE id=? AND rev=? AND trash=0"));
+        FString Payload;
+        if (!Get.SetBindingValueByIndex(1, N.Id) || !Get.SetBindingValueByIndex(2, N.Revision)
+            || Get.Step() != EMemoStep::Row || !Get.GetColumnValueByIndex(0, Payload)
+            || !Decode(Payload, Old) || Old.Id != N.Id) return false;
+    }
+    Old.Revision = N.Revision;
+    return Put(Old);
+}
+
+bool FWorldMemoStore::Query(const FWorldMemoQuery& F, TArray<FWorldMemo>& Out, int32& Total)
+{
+    Total = 0;
+    Out.Reset();
+    auto& I = *Impl;
+    if (!I.bReady || F.Origin.ContainsNaN()) return false;
+    FString Where = TEXT(" FROM notes WHERE trash=?");
+    TArray<FString> Args;
+    auto Add = [&](const TCHAR* Clause, const FString& Value)
+    {
+        if (!Value.IsEmpty()) { Where += Clause; Args.Add(Value); }
+    };
+    Add(TEXT(" AND instr(search,?)>0"), F.Text.TrimStartAndEnd().ToLower());
+    Add(TEXT(" AND category=?"), F.Category);
+    if (!F.Tag.IsEmpty()) Add(TEXT(" AND instr(tags,?)>0"), TEXT("\n") + F.Tag.ToLower() + TEXT("\n"));
+    Add(TEXT(" AND map=?"), F.Map);
+    Add(TEXT(" AND status=?"), F.Status);
+    auto Bind = [&](FSQLitePreparedStatement& S)
+    {
+        if (!S.SetBindingValueByIndex(1, int32(F.bTrash))) return false;
+        for (int32 A = 0; A < Args.Num(); ++A) if (!S.SetBindingValueByIndex(2 + A, Args[A])) return false;
+        return true;
+    };
+    FSQLitePreparedStatement Count(I.DB, *(TEXT("SELECT count(*)") + Where));
+    if (!Bind(Count) || Count.Step() != EMemoStep::Row || !Count.GetColumnValueByIndex(0, Total)) return I.Fail(TEXT("query"));
+    FString Sort = TEXT("updated DESC,id");
+    if (F.Order == EWorldMemoOrder::Created) Sort = TEXT("created DESC,id");
+    if (F.Order == EWorldMemoOrder::Severity) Sort = TEXT("severity DESC,updated DESC,id");
+    if (F.Order == EWorldMemoOrder::Distance) Sort = TEXT("(x-?)*(x-?)+(y-?)*(y-?)+(z-?)*(z-?),id");
+    FSQLitePreparedStatement Rows(I.DB, *(TEXT("SELECT payload") + Where + TEXT(" ORDER BY ") + Sort + TEXT(" LIMIT ? OFFSET ?")));
+    if (!Bind(Rows)) return I.Fail(TEXT("query"));
+    int32 Index = 2 + Args.Num();
+    if (F.Order == EWorldMemoOrder::Distance)
+        for (double V : {F.Origin.X, F.Origin.X, F.Origin.Y, F.Origin.Y, F.Origin.Z, F.Origin.Z})
+            if (!Rows.SetBindingValueByIndex(Index++, V)) return false;
+    if (!Rows.SetBindingValueByIndex(Index++, FMath::Clamp(F.Limit, 1, 500))
+        || !Rows.SetBindingValueByIndex(Index, FMath::Max(F.Offset, 0))) return false;
+    for (;;)
+    {
+        const auto State = Rows.Step();
+        if (State == EMemoStep::Done) return true;
+        FString Json;
+        FWorldMemo N;
+        if (State != EMemoStep::Row || !Rows.GetColumnValueByIndex(0, Json) || !Decode(Json, N)
+            || N.Project != I.Project) return I.Fail(TEXT("payload"));
+        Out.Add(MoveTemp(N));
+    }
+}
+
+bool FWorldMemoStore::Backup(FString& File)
+{
+    if (!Impl->bReady) return false;
+    File = Root() / TEXT("backups") / (NewId() + TEXT(".sqlite"));
+    if (!IFileManager::Get().MakeDirectory(*FPaths::GetPath(File), true)) return false;
+    FSQLitePreparedStatement Snapshot(Impl->DB, TEXT("VACUUM INTO ?"));
+    FSQLiteDatabase Test;
+    return Snapshot.SetBindingValueByIndex(1, File) && Snapshot.Execute()
+        && Test.Open(*File, ESQLiteDatabaseOpenMode::ReadOnly) && Test.PerformQuickIntegrityCheck();
+}
+
+bool FWorldMemoStore::SaveImage(const FString& Relative, const TArray64<uint8>& Bytes)
+{
+    auto& I = *Impl;
+    if (!I.bReady || !ValidImage(Relative) || Bytes.Num() < 16 || Bytes.Num() > 32*1024*1024) return false;
+    auto& FS = IFileManager::Get();
+    const FString Target = I.Path / Relative;
+    const FString Stage = Target + TEXT(".") + NewId() + TEXT(".part");
+    if (!FS.MakeDirectory(*FPaths::GetPath(Target), true) || FS.FileExists(*Target)
+        || !WorldMemoStorage::DiskRoom(I.Path, Bytes.Num())) return false;
+    bool bMoved = false;
+    bool bOk = FFileHelper::SaveArrayToFile(Bytes, *Stage, &FS, FILEWRITE_NoReplaceExisting)
+        && FS.FileSize(*Stage) == Bytes.Num() && I.Sql(TEXT("BEGIN IMMEDIATE"));
+    if (bOk)
+    {
+        FSQLitePreparedStatement Row(I.DB, TEXT("INSERT INTO media(path,bytes) VALUES(?,?)"));
+        bOk = Row.SetBindingValueByIndex(1, Relative) && Row.SetBindingValueByIndex(2, int64(Bytes.Num()))
+            && Row.Execute() && I.HasRoom(0);
+        if (bOk) bMoved = FS.Move(*Target, *Stage, false, false, false, true);
+        bOk = I.Finish(bMoved);
+    }
+    if (!bOk) FS.Delete(bMoved ? *Target : *Stage, false, false, true);
+    return bOk;
+}

@@ -1,0 +1,51 @@
+{
+  "FileVersion": 3,
+  "EngineAssociation": "5.6",
+  "Category": "Samples",
+  "Description": "WorldMemo • Field Lab",
+  "Modules": [
+    {
+      "Name": "WorldMemoLab",
+      "Type": "Runtime",
+      "LoadingPhase": "Default"
+    }
+  ],
+  "Plugins": [
+    {
+      "Name": "WorldMemo",
+      "Enabled": true
+    },
+    {
+      "Name": "ModelingToolsEditorMode",
+      "Enabled": false
+    },
+    {
+      "Name": "UdpMessaging",
+      "Enabled": false
+    },
+    {
+      "Name": "TcpMessaging",
+      "Enabled": false
+    },
+    {
+      "Name": "OnlineSubsystem",
+      "Enabled": false
+    },
+    {
+      "Name": "LiveLink",
+      "Enabled": false
+    },
+    {
+      "Name": "AlembicImporter",
+      "Enabled": false
+    },
+    {
+      "Name": "AndroidFileServer",
+      "Enabled": false
+    },
+    {
+      "Name": "DatasmithContent",
+      "Enabled": false
+    }
+  ]
+}

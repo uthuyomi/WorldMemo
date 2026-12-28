@@ -1,0 +1,40 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "WorldMemoTypes.h"
+
+/** A single-threaded connection. Construct on the thread doing the work. */
+class WORLDMEMORUNTIME_API FWorldMemoStore
+{
+public:
+    struct FImpl;
+    FWorldMemoStore();
+    ~FWorldMemoStore();
+    FWorldMemoStore(const FWorldMemoStore&) = delete;
+    FWorldMemoStore& operator=(const FWorldMemoStore&) = delete;
+
+    static FString ProjectKey();
+    static FString DefaultRoot();
+    static FString NewId();
+    static FString Encode(const FWorldMemo& Note);
+    static bool Decode(const FString& Json, FWorldMemo& Note);
+    static bool ValidImage(const FString& Relative);
+    static FString Markdown(const FWorldMemo& Note);
+
+    bool Open(const FString& Directory, const FString& Project, int32 QuotaMiB = 2048);
+    bool OpenDefault();
+    bool Put(FWorldMemo& Note);
+    bool Find(const FString& Id, FWorldMemo& Note, bool bTrash = false);
+    bool Query(const FWorldMemoQuery& Filter, TArray<FWorldMemo>& Out, int32& Total);
+    bool Trash(const FWorldMemo& Note, bool bRestore = false);
+    bool Undo(const FWorldMemo& Note);
+    bool Backup(FString& File);
+    bool SaveImage(const FString& Relative, const TArray64<uint8>& Bytes);
+    bool Import(const FString& File, int32& Added, int32& Duplicates);
+    bool Export(const TArray<FWorldMemo>& Notes, FString& Directory);
+    FString Root() const;
+    FString Error() const;
+
+private:
+    TUniquePtr<FImpl> Impl;
+};
