@@ -1,5 +1,6 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "WorldMemoStore.h"
+#include "SQLiteDatabase.h"
 #include "Async/Async.h"
 #include "ImageCore.h"
 #include "ImageUtils.h"
@@ -109,6 +110,87 @@ bool FWorldMemoMediaTest::RunTest(const FString&)
     TestFalse(TEXT("No writes after rejection"),Rejected.Put(Note));
     TArray<uint8> Saved;
     TestTrue(TEXT("Preserve journal"),FFileHelper::LoadFileToArray(Saved,*Journal) && Marker==Saved);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWorldMemoMarkerTest, "WorldMemo.Storage.MarkerMigration",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FWorldMemoMarkerTest::RunTest(const FString&)
+{
+    const FString Folder = FPaths::ProjectSavedDir() / TEXT("Automation/WorldMemo") / FWorldMemoStore::NewId();
+    const FString DbPath = Folder / TEXT("worldmemo.sqlite");
+    const FString Map = TEXT("/Game/Scenes/Walk");
+    const FVector Eye(1234567890.,-123456789.,450.);
+    FWorldMemo Far, Near, Remote;
+    Far.Map = Map;
+    Far.Body = TEXT("Close target, distant observer");
+    Far.bHasPlayer = Far.bHasHit = true;
+    Far.Player = Eye + FVector(100000.,0,0);
+    Far.Hit = Eye + FVector(3.,4.,0.);
+    Near = Far;
+    Near.Body = TEXT("Distant target, close observer");
+    Near.Player = Eye;
+    Near.Hit = Eye + FVector(90.,90.,0.);
+    Remote = Far;
+    Remote.Body = TEXT("Remote camera without hit");
+    Remote.bHasHit = false;
+    Remote.bHasCamera = true;
+    Remote.Metadata.Add(TEXT("worldmemo.previewOf"),FWorldMemoStore::NewId());
+    Remote.Camera = Eye+FVector(20.,0,0);
+    {
+        FWorldMemoStore D;
+        if (!TestTrue(TEXT("Initial database"),D.Open(Folder,TEXT("Pins"))
+            && D.Put(Far) && D.Put(Near) && D.Put(Remote))) return false;
+        FWorldMemo NoLocation;
+        NoLocation.Map=Map;
+        NoLocation.Body=TEXT("No position");
+        if (!D.Put(NoLocation)) return false;
+    }
+    // Reproduce the original on-disk version on this isolated fixture.
+    {
+        FSQLiteDatabase D;
+        if (!TestTrue(TEXT("Prepare v1"),D.Open(*DbPath) && D.Execute(TEXT("DROP TABLE marker_points"))
+            && D.SetUserVersion(1) && D.Close())) return false;
+        FWorldMemoStore Wrong;
+        TestFalse(TEXT("Refuse other project before upgrade"),Wrong.Open(Folder,TEXT("Elsewhere")));
+    }
+    {
+        FSQLiteDatabase D;
+        int32 V=-1;
+        if (!TestTrue(TEXT("Wrong key did not migrate"),D.Open(*DbPath) && D.GetUserVersion(V) && V==1 && D.Close())) return false;
+    }
+    TArray<FWorldMemoMarker> Pins;
+    {
+        FWorldMemoStore D;
+        if (!TestTrue(TEXT("Upgrade"),D.Open(Folder,TEXT("Pins")))) return false;
+        auto Fetch = [&](int32 Count, bool bHide=true)
+        {
+            return D.QueryMarkers(Map,Eye,100.,Count,bHide,Pins);
+        };
+        TestTrue(TEXT("Nearest hit, not pawn"),Fetch(1) && Pins.Num()==1 && Pins[0].Id==Far.Id
+            && Pins[0].Position.Equals(Far.Hit,.001));
+        TestTrue(TEXT("Sphere, map and location filters"),Fetch(12) && Pins.Num()==2
+            && Pins[1].Id==Remote.Id && Pins[1].Position.Equals(Remote.Camera,.001));
+        TestTrue(TEXT("Map boundary"),D.QueryMarkers(Map+TEXT("Other"),Eye,100.,12,false,Pins) && Pins.IsEmpty());
+        TestTrue(TEXT("Inclusive radius"),D.QueryMarkers(Map,Eye,5.,12,false,Pins) && Pins.Num()==1);
+        Far.Status=TEXT("Resolved");
+        TestTrue(TEXT("Hide resolved"),D.Put(Far) && Fetch(10) && Pins.Num()==1 && Pins[0].Id==Remote.Id);
+        TestTrue(TEXT("Include resolved"),Fetch(10,false) && Pins.Num()==2);
+        TestTrue(TEXT("Trash not in index result"),D.Trash(Remote) && Fetch(12) && Pins.IsEmpty());
+        TestTrue(TEXT("Restore to map"),D.Trash(Remote,true) && Fetch(12) && Pins.Num()==1);
+        Remote.bHasCamera=false;
+        TestTrue(TEXT("Remove a missing position"),D.Put(Remote) && Fetch(12) && Pins.IsEmpty());
+        TestTrue(TEXT("Undo marker edit"),D.Undo(Remote) && Fetch(12) && Pins.Num()==1);
+        FWorldMemo Check;
+        TestTrue(TEXT("Unrelated record preserved"),D.Find(Near.Id,Check) && Check.Body==Near.Body
+            && Check.Revision==Near.Revision && Check.Hit.Equals(Near.Hit,.001));
+    }
+    {
+        FSQLiteDatabase D;
+        int32 V=-1;
+        TestTrue(TEXT("v2 on disk"),D.Open(*DbPath) && D.GetUserVersion(V) && V==2 && D.Close());
+    }
     return true;
 }
 

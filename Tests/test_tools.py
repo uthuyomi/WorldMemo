@@ -113,6 +113,14 @@ class Issues(unittest.TestCase):
         self.post(send=True,confirm=lambda _: "")
         self.assertFalse(self.sent)
 
+    def test_marker_database_and_unknown_version(self):
+        self.db.execute("PRAGMA user_version=2")
+        self.post()
+        self.db.execute("PRAGMA user_version=3")
+        with self.assertRaises(ValueError):
+            self.post(send=True)
+        self.assertFalse(self.sent)
+
     def test_confirm_once(self):
         for _ in range(2):
             self.assertEqual(self.post(send=True),self.url)

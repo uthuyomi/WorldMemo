@@ -1,8 +1,9 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Brushes/SlateRoundedBoxBrush.h"
 #include "Widgets/SLeafWidget.h"
-#include "WorldMemoTypes.h"
+#include "WorldMemoStore.h"
 
 class APlayerController;
 
@@ -24,10 +25,11 @@ public:
 
 private:
     TWeakObjectPtr<APlayerController> PC;
-    TArray<FWorldMemo> Records;
+    TArray<FWorldMemoMarker> Records;
     TOptional<FWorldMemo> Goal;
     bool bPins = false;
     int32 Request = 0;
     mutable FString Selected;
     FString LoadedMap;
+    FSlateRoundedBoxBrush Round{FLinearColor::White,7.f};
 };

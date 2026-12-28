@@ -278,8 +278,16 @@ struct FRun
         case 5:
             Mark(TEXT("page painted"),Memo->IsNotebookReady());
             Shot(TEXT("notebook"));
+            Mark(TEXT("details action"),Click(TEXT("Details"),TEXT("記録情報")));
+            Step=28;Next=Now+.45;
+            break;
+        case 28:
+            Shot(TEXT("details"));
+            Key(EKeys::Escape);
+            Mark(TEXT("leave details"),Memo->IsNotebookOpen());
             Key(EKeys::Escape);
             Mark(TEXT("escape from notebook"),!Memo->IsNotebookOpen());
+            Step=5;
             Memo->CloseNotebook();
             Memo->ClearNavigation();
             Memo->SetMarkersVisible(false);

@@ -79,6 +79,7 @@ private:
     void OpenDetail(FWorldMemo Note);
     void Images();
     void ShowExpanded();
+    void ShowDetails();
     void CloseExpanded();
     void ApplyFilter();
     void Export();

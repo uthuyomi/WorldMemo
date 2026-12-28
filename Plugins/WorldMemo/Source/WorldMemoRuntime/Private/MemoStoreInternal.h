@@ -35,6 +35,8 @@ struct FWorldMemoStore::FImpl
     }
     bool Sql(const TCHAR* Command) { return DB.Execute(Command); }
     bool Write(FWorldMemo& Note, bool bImport);
+    bool AddMarkerIndex();
+    bool IndexMarker(const FWorldMemo& Note);
     bool HasRoom(int64 Extra);
     bool Finish(bool bOk);
 };

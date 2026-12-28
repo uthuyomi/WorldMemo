@@ -182,7 +182,7 @@ void SMemoPanel::Images()
             Shots->AddSlot().FillWidth(1).Padding(0,0,5,0)
                 [SNew(WorldMemoImages::SThumbnail, Current.Images[0], PendingImages, 768)];
         Shots->AddSlot().FillWidth(1)[SNew(WorldMemoImages::SThumbnail, Current.Images[ImageIndex], PendingImages, 768)];
-        Content->AddSlot().AutoHeight().Padding(0,7)[SNew(SBox).HeightOverride(186)[Shots]];
+        Content->AddSlot().AutoHeight().Padding(0,7)[SNew(SBox).HeightOverride(172)[Shots]];
     }
     Preview->SetContent(Content);
 }

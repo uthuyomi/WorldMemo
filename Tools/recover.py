@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
 import shutil
@@ -55,13 +56,40 @@ def snapshot_files(store, backup):
     return files
 
 
+def check_marker_index(db):
+    """Validate the v2 derived index against current record snapshots."""
+    if db.execute("PRAGMA user_version").fetchone() == (1,):
+        return
+    expected_count = 0
+    for row in db.execute("SELECT n.payload,m.id,m.map,m.x,m.y,m.z FROM notes n "
+                          "LEFT JOIN marker_points m ON n.id=m.id"):
+        payload, uid, area, x, y, z = row
+        note = json.loads(payload)
+        point = None
+        if note.get("map"):
+            if note.get("hasHit"):
+                point = note["hit"]
+            elif note.get("hasPlayer") and "worldmemo.previewOf" not in note.get("metadata", {}):
+                point = note["player"]
+            elif note.get("hasCamera"):
+                point = note["camera"]
+        if point is None:
+            require(uid is None, "unexpected marker")
+            continue
+        require(uid == note["id"] and area == note["map"]
+                and all(isinstance(v, (int, float)) and math.isclose(v, ref, rel_tol=1e-13, abs_tol=1e-6)
+                        for v, ref in zip((x,y,z), point)), "marker index mismatch")
+        expected_count += 1
+    require(db.execute("SELECT count(*) FROM marker_points").fetchone()[0]==expected_count, "orphan marker")
+
+
 def inspect_copy(database, project):
     db = sqlite3.connect(database.resolve(strict=True).as_uri()+"?mode=rw", uri=True)
     count, active, images = 0, 0, set()
     try:
         db.execute("PRAGMA trusted_schema=OFF")
         # First read asks the native SQLite pager to roll back any hot journal on this copy.
-        require(db.execute("PRAGMA user_version").fetchone() == (1,), "unknown database version")
+        require(db.execute("PRAGMA user_version").fetchone() in ((1,), (2,)), "unknown database version")
         require(db.execute("PRAGMA integrity_check").fetchall() == [("ok",)], "integrity check failed")
         require(db.execute("SELECT project FROM settings").fetchall() == [(project,)], "wrong project")
         for uid, version, raw, previous, trash in db.execute("SELECT id,rev,payload,previous,trash FROM notes"):
@@ -77,6 +105,7 @@ def inspect_copy(database, project):
             require(raw is not None and json.loads(raw)["revision"] == version, "revision mismatch")
             count += 1
             active += not trash
+        check_marker_index(db)
         require(db.execute("PRAGMA journal_mode=DELETE").fetchone() == ("delete",), "unexpected journal mode")
     finally:
         db.close()

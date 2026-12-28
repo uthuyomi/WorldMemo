@@ -89,7 +89,7 @@ def submit(db, uid, repo, labels=(), *, send=False, recover=None, retry=False, c
         raise ValueError("expected a lower-case 32-digit ID and owner/repository")
     if repo.split("/")[1] in (".", "..") or any(not label or clean(label)!=label or not label.isprintable() for label in labels):
         raise ValueError("invalid repository or labels")
-    if db.execute("PRAGMA user_version").fetchone()[0] != 1:
+    if db.execute("PRAGMA user_version").fetchone()[0] not in (1, 2):
         raise ValueError("unsupported store version")
     row = db.execute("SELECT rev,payload FROM notes WHERE id=? AND trash=0", (uid,)).fetchone()
     if not row:

@@ -123,7 +123,7 @@ bool FWorldMemoStore::Open(const FString& Directory, const FString& Project, int
     int32 Version = -1;
     if (!I.Sql(TEXT("PRAGMA busy_timeout=750")) || !I.Sql(TEXT("PRAGMA trusted_schema=OFF"))
         || !I.Sql(TEXT("PRAGMA synchronous=FULL")) || !I.DB.GetUserVersion(Version)
-        || Version < 0 || Version > 1) return I.Fail(TEXT("version"));
+        || Version < 0 || Version > 2) return I.Fail(TEXT("version"));
     if (!Version)
     {
         if (!I.Sql(TEXT("BEGIN IMMEDIATE"))) return I.Fail(TEXT("busy"));
@@ -143,8 +143,87 @@ bool FWorldMemoStore::Open(const FString& Directory, const FString& Project, int
     if (Check.Step() != EMemoStep::Row || !Check.GetColumnValueByIndex(0, Stored)
         || !Stored.Equals(I.Project, ESearchCase::CaseSensitive) || Check.Step() != EMemoStep::Done)
         return I.Fail(TEXT("project"));
+    if (Version<2)
+    {
+        if (!I.Sql(TEXT("BEGIN IMMEDIATE"))) return I.Fail(TEXT("busy"));
+        if (!I.Finish(I.AddMarkerIndex())) return I.Fail(TEXT("marker-migration"));
+    }
     I.bReady = true;
     return true;
+}
+
+bool FWorldMemoStore::FImpl::IndexMarker(const FWorldMemo& N)
+{
+    // The nearest camera or pawn need not be the nearest world-space marker.
+    // Keep this derived point in the note transaction, including edits and imports.
+    if (N.Map.IsEmpty() || (!N.bHasHit && !N.HasInspectionOrigin()))
+    {
+        FSQLitePreparedStatement Remove(DB,TEXT("DELETE FROM marker_points WHERE id=?"));
+        return Remove.SetBindingValueByIndex(1,N.Id) && Remove.Execute();
+    }
+    const FVector P = N.bHasHit ? N.Hit : N.InspectionOrigin();
+    FSQLitePreparedStatement Set(DB, TEXT("INSERT INTO marker_points(id,map,x,y,z) VALUES(?,?,?,?,?) "
+        "ON CONFLICT(id) DO UPDATE SET map=excluded.map,x=excluded.x,y=excluded.y,z=excluded.z "
+        "WHERE map<>excluded.map OR x<>excluded.x OR y<>excluded.y OR z<>excluded.z"));
+    return Set.SetBindingValueByIndex(1,N.Id) && Set.SetBindingValueByIndex(2,N.Map)
+        && Set.SetBindingValueByIndex(3,P.X) && Set.SetBindingValueByIndex(4,P.Y)
+        && Set.SetBindingValueByIndex(5,P.Z) && Set.Execute();
+}
+
+bool FWorldMemoStore::FImpl::AddMarkerIndex()
+{
+    if (!Sql(TEXT("CREATE TABLE marker_points(id TEXT PRIMARY KEY, map TEXT NOT NULL, "
+        "x REAL NOT NULL,y REAL NOT NULL,z REAL NOT NULL)"))) return false;
+    {
+        FSQLitePreparedStatement Rows(DB,TEXT("SELECT id,payload FROM notes"));
+        for (;;)
+        {
+            const auto State = Rows.Step();
+            if (State == EMemoStep::Done) break;
+            FWorldMemo N;
+            FString Id,Json;
+            if (State != EMemoStep::Row || !Rows.GetColumnValueByIndex(0,Id) || !Rows.GetColumnValueByIndex(1,Json)
+                || !FWorldMemoStore::Decode(Json,N) || !N.Id.Equals(Id,ESearchCase::CaseSensitive)
+                || !N.Project.Equals(Project,ESearchCase::CaseSensitive) || !IndexMarker(N)) return false;
+        }
+    }
+    return Sql(TEXT("CREATE INDEX pin_area ON marker_points(map,x,y,z)")) && HasRoom(0) && DB.SetUserVersion(2);
+}
+
+bool FWorldMemoStore::QueryMarkers(const FString& Map, const FVector& Eye, double RadiusCm, int32 Limit,
+    bool bHideResolved, TArray<FWorldMemoMarker>& Out)
+{
+    Out.Reset();
+    auto& I = *Impl;
+    if (!I.bReady || Map.IsEmpty() || Eye.ContainsNaN() || !FMath::IsFinite(RadiusCm) || RadiusCm<=0. || Limit<1)
+        return false;
+    FScopeLock Guard(&I.Shared.Gate);
+    // Prefilter in space. Do not load bodies, image paths or other JSON for a HUD refresh.
+    FSQLitePreparedStatement Rows(I.DB,TEXT(
+        "SELECT m.id,n.category,m.x,m.y,m.z,(m.x-?2)*(m.x-?2)+(m.y-?3)*(m.y-?3)+(m.z-?4)*(m.z-?4) AS d2 "
+        "FROM marker_points AS m CROSS JOIN notes AS n ON n.id=m.id "
+        "WHERE m.map=?1 AND m.x BETWEEN ?2-?5 AND ?2+?5 AND m.y BETWEEN ?3-?5 AND ?3+?5 "
+        "AND m.z BETWEEN ?4-?5 AND ?4+?5 AND d2<=?5*?5 AND n.trash=0 AND (?6=0 OR n.status<>'Resolved' COLLATE NOCASE) "
+        "ORDER BY d2,m.id LIMIT ?7"));
+    if (!Rows.SetBindingValueByIndex(1,Map) || !Rows.SetBindingValueByIndex(2,Eye.X)
+        || !Rows.SetBindingValueByIndex(3,Eye.Y) || !Rows.SetBindingValueByIndex(4,Eye.Z)
+        || !Rows.SetBindingValueByIndex(5,RadiusCm) || !Rows.SetBindingValueByIndex(6,int32(bHideResolved))
+        || !Rows.SetBindingValueByIndex(7,FMath::Min(Limit,500))) return I.Fail(TEXT("markers"));
+    for (;;)
+    {
+        const auto State = Rows.Step();
+        if (State == EMemoStep::Done) return true;
+        FWorldMemoMarker Pin;
+        if (State != EMemoStep::Row || !Rows.GetColumnValueByIndex(0,Pin.Id)
+            || !Rows.GetColumnValueByIndex(1,Pin.Category) || !Rows.GetColumnValueByIndex(2,Pin.Position.X)
+            || !Rows.GetColumnValueByIndex(3,Pin.Position.Y) || !Rows.GetColumnValueByIndex(4,Pin.Position.Z)
+            || Pin.Position.ContainsNaN())
+        {
+            Out.Reset();
+            return I.Fail(TEXT("markers"));
+        }
+        Out.Add(MoveTemp(Pin));
+    }
 }
 
 bool FWorldMemoStore::FImpl::Finish(bool bOk)
@@ -213,8 +292,9 @@ bool FWorldMemoStore::FImpl::Write(FWorldMemo& N, bool bImport)
         || !St.Execute()) return Fail(TEXT("conflict"));
     FSQLitePreparedStatement Changed(DB, TEXT("SELECT changes()"));
     int32 Count = 0;
-    return (Changed.Step() == EMemoStep::Row && Changed.GetColumnValueByIndex(0, Count) && Count == 1)
-        || Fail(TEXT("conflict"));
+    if (Changed.Step() != EMemoStep::Row || !Changed.GetColumnValueByIndex(0, Count) || Count != 1)
+        return Fail(TEXT("conflict"));
+    return IndexMarker(N) || Fail(TEXT("marker-write"));
 }
 
 bool FWorldMemoStore::Put(FWorldMemo& Note)

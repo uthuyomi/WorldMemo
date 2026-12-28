@@ -3,6 +3,14 @@
 #include "CoreMinimal.h"
 #include "WorldMemoTypes.h"
 
+/** Compact marker projection in absolute Unreal centimetres. */
+struct WORLDMEMORUNTIME_API FWorldMemoMarker
+{
+    FString Id;
+    FString Category;
+    FVector Position = FVector::ZeroVector;
+};
+
 /** One store per caller. Connections to the same file are serialized within this process. */
 class WORLDMEMORUNTIME_API FWorldMemoStore
 {
@@ -26,6 +34,9 @@ public:
     bool Put(FWorldMemo& Note);
     bool Find(const FString& Id, FWorldMemo& Note, bool bTrash = false);
     bool Query(const FWorldMemoQuery& Filter, TArray<FWorldMemo>& Out, int32& Total);
+    /** Nearest non-trashed pins by hit point or fallback inspection origin, up to 500. */
+    bool QueryMarkers(const FString& Map, const FVector& Eye, double RadiusCm, int32 Limit, bool bHideResolved,
+        TArray<FWorldMemoMarker>& Out);
     bool ListMaps(TArray<FString>& Maps);
     bool Trash(const FWorldMemo& Note, bool bRestore = false);
     bool Undo(const FWorldMemo& Note);

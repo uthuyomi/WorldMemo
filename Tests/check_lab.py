@@ -10,7 +10,7 @@ import sys
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from Tools import inbox  # noqa: E402
+from Tools import inbox, recover  # noqa: E402
 
 PROJECT = "7bb9bc10f5b74988ab66d86dae40b519"
 
@@ -58,12 +58,12 @@ def check_run(root, reopen):
     count = check_messages(report/"result.txt", ["offline host", "shortcut", "Japanese Slate text",
         "input blocked", "returned", "target", "capture", "edit", "export", "duplicate",
         "revisit grounded", "unsafe move refused", "guard remote pawn", "camera provenance",
-        "capture failure still saves", "own UI excluded", "leave expanded view",
+        "capture failure still saves", "own UI excluded", "leave expanded view", "details action", "leave details",
         "detach saved", "undo restores attachment", "offset third-person view",
         "free view target", "free camera without pawn", "prior UI ownership preserved", "balanced input counters"])
     if reopen:
         count += check_messages(root/"reopen"/"result.txt", ["restart"])
-    for title in ("court", "quick", "markers", "notebook", "compare", "expanded"):
+    for title in ("court", "quick", "markers", "notebook", "compare", "expanded", "details"):
         with (report/(title+".png")).open("rb") as handle:
             head = handle.read(24)
         require(head.startswith(b"\x89PNG\r\n\x1a\n") and all(struct.unpack(">II", head[16:24])), "empty screenshot")
@@ -79,6 +79,8 @@ def check_run(root, reopen):
     try:
         db.execute("PRAGMA trusted_schema=OFF")
         require(db.execute("PRAGMA quick_check").fetchall() == [("ok",)], "integrity")
+        require(db.execute("PRAGMA user_version").fetchone()==(2,), "database upgrade")
+        recover.check_marker_index(db)
         records = db.execute("SELECT payload FROM notes WHERE trash=0").fetchall()
         require(len(records)==1, "active note count")
         current = json.loads(records[0][0])
@@ -98,7 +100,7 @@ def check_run(root, reopen):
         require(any(n["body"] == "Fallback no image" and not n["images"] for n in trash), "fallback")
     finally:
         db.close()
-    print(f"PASS {count} engine checks, 6 screenshots, SQLite, images, JSON, Markdown, CSV and ZIP")
+    print(f"PASS {count} engine checks, 7 screenshots, SQLite, images, JSON, Markdown, CSV and ZIP")
 
 
 if __name__ == "__main__":

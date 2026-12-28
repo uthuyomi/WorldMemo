@@ -303,7 +303,10 @@ void SMemoPanel::OpenDetail(FWorldMemo N)
         ? FString::Printf(TEXT("%.1f m"),FVector::Dist(Filter.Origin,Note.InspectionOrigin())*.01) : TEXT("—");
     FString Place = FString::Printf(TEXT("%s    /    %s    /    %s"), *Note.MapName,*Distance,*Date(Note.CreatedUtc));
     if (Note.IsPreviewRecord()) Place += L(TEXT("    /    Camera preview"),TEXT("    /    視点再現中の記録"));
-    Area->AddSlot().AutoHeight().Padding(0,0,0,8)[Text(Place,10,Muted,true)];
+    Area->AddSlot().AutoHeight().Padding(0,0,0,6)
+        [SNew(SHorizontalBox)
+            + SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)[Text(Place,10,Muted,true)]
+            + SHorizontalBox::Slot().AutoWidth()[Button(L(TEXT("Details"),TEXT("記録情報")),[this](){ ShowDetails(); })]];
     Area->AddSlot().AutoHeight()[Editor(74)];
     Body->SetIsReadOnly(Filter.bTrash);
     auto Options = SNew(SVerticalBox);
@@ -333,11 +336,7 @@ void SMemoPanel::OpenDetail(FWorldMemo N)
     FString Technical = Note.HasInspectionOrigin()
         ? FString::Printf(TEXT("XYZ   %.1f   %.1f   %.1f cm     /     FOV  %.1f°"),Position.X,Position.Y,Position.Z,Note.Fov)
         : L(TEXT("No recorded position"),TEXT("位置情報なし"));
-    Technical += FString::Printf(TEXT("\n%s\n%s\n%s"),*Note.Actor,*Note.Asset,*Note.Build);
-    if (!Note.IssueUrl.IsEmpty()) Technical += TEXT("\n")+Note.IssueUrl;
-    Area->AddSlot().AutoHeight().Padding(0,7)
-        [SNew(STextBlock).Font(Font(9)).ColorAndOpacity(Muted).Text(FText::FromString(Technical))
-            .AutoWrapText(true).WrappingPolicy(ETextWrappingPolicy::AllowPerCharacterWrapping)];
+    Area->AddSlot().AutoHeight().Padding(0,3)[Text(Technical,9,Muted)];
     Detail->SetContent(SNew(SVerticalBox)
         + SVerticalBox::Slot().FillHeight(1)[SNew(SScrollBox)+SScrollBox::Slot().Padding(0,0,7,0)[Area]]
         + SVerticalBox::Slot().AutoHeight().Padding(0,9,0,0)[Buttons]);

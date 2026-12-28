@@ -37,7 +37,7 @@ def prepare(lab, run, target=None):
     script = """
 import os, sqlite3, sys
 db = sqlite3.connect(sys.argv[1])
-assert db.execute("pragma user_version").fetchone()[0] == 1
+assert db.execute("pragma user_version").fetchone()[0] in (1, 2)
 assert db.execute("select count(*) from notes where trash=0").fetchone()[0] == 1
 db.execute("pragma journal_mode=delete")
 db.execute("pragma synchronous=full")

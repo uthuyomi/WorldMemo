@@ -6,7 +6,10 @@
 #include "WorldMemoWidgets.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
+#include "Fonts/FontMeasure.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Rendering/DrawElements.h"
+#include "Rendering/SlateRenderer.h"
 #include "Styling/CoreStyle.h"
 
 void SMemoMarkers::Construct(const FArguments&, APlayerController* InController)
@@ -46,17 +49,17 @@ void SMemoMarkers::Refresh()
     Q.Map = FMemoCapture::Package(World, World);
     if (LoadedMap != Q.Map) { Records.Reset(); Selected.Reset(); }
     LoadedMap = Q.Map;
-    Q.Order = EWorldMemoOrder::Distance;
     Q.Origin = FMemoCapture::Absolute(World, Here);
     const auto* Settings = GetDefault<UWorldMemoSettings>();
     Q.Limit = FMath::Clamp(Settings->MarkerLimit,1,128) * 3;
     Q.bHideResolved = Settings->bHideResolved;
-    auto Candidates = MakeShared<TArray<FWorldMemo>>();
-    MemoTasks::Run([Candidates,Q,Loc=FMemoLocation::Current()]()
+    auto Candidates = MakeShared<TArray<FWorldMemoMarker>>();
+    const double RadiusCm = Settings->MarkerRangeMetres*100.;
+    MemoTasks::Run([Candidates,Q,RadiusCm,Loc=FMemoLocation::Current()]()
     {
         FWorldMemoStore Store;
-        int32 Total = 0;
-        if (Loc.Connect(Store) && !Store.Query(Q,*Candidates,Total)) Candidates->Reset();
+        if (Loc.Connect(Store) && !Store.QueryMarkers(Q.Map,Q.Origin,RadiusCm,Q.Limit,Q.bHideResolved,*Candidates))
+            Candidates->Reset();
     }, [Weak=SharedThis(this).ToWeakPtr(),Ticket,Candidates]()
     {
         if (auto Self=Weak.Pin(); Self && Self->Request==Ticket)
@@ -82,48 +85,74 @@ int32 SMemoMarkers::OnPaint(const FPaintArgs&, const FGeometry& G, const FSlateR
     PC->GetViewportSize(X, Y);
     if (X < 1 || Y < 1) return Z;
     const auto* Settings = GetDefault<UWorldMemoSettings>();
-    const auto Font = FCoreStyle::GetDefaultFontStyle("Bold", 10);
-    auto Text = [&](FVector2D P, const FString& Label, FLinearColor Accent, float Width)
+    const auto Font = FCoreStyle::GetDefaultFontStyle("Bold", 12);
+    const auto Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+    const FLinearColor Back(.007f,.017f,.032f,.95f);
+    constexpr double Height = 34.;
+    TArray<FBox2D,TInlineAllocator<32>> Placed;
+    auto Box = [&](int32 Layer, const FVector2D& P, float Width, float H, FLinearColor Color)
     {
-        const auto Geo = G.ToPaintGeometry(FVector2f(Width,25), FSlateLayoutTransform(FVector2f(P)));
-        FSlateDrawElement::MakeBox(Elements, Z, Geo, FCoreStyle::Get().GetBrush("WhiteBrush"),
-            ESlateDrawEffect::None, FLinearColor(.008f,.018f,.036f,.94f));
-        FSlateDrawElement::MakeBox(Elements, Z+1, G.ToPaintGeometry(FVector2f(4,25), FSlateLayoutTransform(FVector2f(P))),
-            FCoreStyle::Get().GetBrush("WhiteBrush"), ESlateDrawEffect::None, Accent);
-        FSlateDrawElement::MakeText(Elements, Z+2, G.ToPaintGeometry(FVector2f(Width,25),
-            FSlateLayoutTransform(FVector2f(P+FVector2D(10,4)))), Label, Font, ESlateDrawEffect::None, FLinearColor::White);
+        FSlateDrawElement::MakeBox(Elements,Layer,
+            G.ToPaintGeometry(FVector2f(Width,H),FSlateLayoutTransform(FVector2f(P))),&Round,
+            ESlateDrawEffect::None, Color);
     };
+    auto Label = [&](FVector2D Centre, const FString& Value, FLinearColor Accent)
+    {
+        const FVector2D TextSize = Measure->Measure(FStringView(Value),Font);
+        const double Width = TextSize.X + 40.;
+        const FVector2D P(FMath::Clamp(Centre.X-Width*.5,0.,FMath::Max(0.,Size.X-Width)),
+            FMath::Clamp(Centre.Y-Height,0.,FMath::Max(0.,Size.Y-Height)));
+        const FBox2D Bounds(P-FVector2D(4,4),P+FVector2D(Width+4,Height+4));
+        if (Placed.ContainsByPredicate([&](const FBox2D& Occupied){return Bounds.Intersect(Occupied);})) return false;
+        Placed.Add(Bounds);
+        Box(Z,P,Width,Height,Back);
+        Box(Z+1,P+FVector2D(11,12),10,10,Accent);
+        FSlateDrawElement::MakeText(Elements,Z+2,G.ToPaintGeometry(FVector2f(TextSize),
+            FSlateLayoutTransform(FVector2f(P+FVector2D(28,(Height-TextSize.Y)*.5)))),Value,Font,
+            ESlateDrawEffect::None,FLinearColor::White);
+        return true;
+    };
+    if (Goal.IsSet())
+    {
+        const bool JP = WorldMemoWidgets::Japanese();
+        const FVector D = Goal->InspectionOrigin()-Camera;
+        const double Angle = FRotator::NormalizeAxis(D.Rotation().Yaw-Facing.Yaw);
+        const TCHAR* Turn = FMath::Abs(Angle)<6. ? (JP ? TEXT("正面") : TEXT("Ahead"))
+            : Angle<0. ? (JP ? TEXT("左") : TEXT("Left")) : (JP ? TEXT("右") : TEXT("Right"));
+        FString Cue;
+        if (D.Size()<50.) Cue = JP ? TEXT("記録位置に到着") : TEXT("At the recorded position");
+        else
+        {
+            const FString Direction = D.Size2D()<10. ? (JP ? TEXT("同じ水平位置") : TEXT("Same XY"))
+                : FString::Printf(TEXT("%s %.0f°"),Turn,FMath::Abs(Angle));
+            Cue = FString::Printf(TEXT("%s   %.1f m    /    %s    /    Z %+.1f m"),
+                JP ? TEXT("記録位置") : TEXT("To note"),D.Size()*.01,*Direction,D.Z*.01);
+        }
+        Label({Size.X*.5,65},Cue,FLinearColor(.15f,.92f,.65f));
+    }
     double Nearest = DBL_MAX;
     int32 Count = 0;
-    TArray<FVector2D> Placed;
     for (const auto& N : Records)
     {
         if (Count >= FMath::Clamp(Settings->MarkerLimit,1,128)) break;
-        if ((Settings->bHideResolved && N.Status == TEXT("Resolved")) || (!N.bHasHit && !N.HasInspectionOrigin())) continue;
-        const FVector Target = N.bHasHit ? N.Hit : N.InspectionOrigin();
+        const FVector Target = N.Position;
         const double Distance = FVector::Distance(Camera,Target)*.01;
         if (Distance > Settings->MarkerRangeMetres) continue;
         FVector2D P;
         if (!PC->ProjectWorldLocationToScreen(FMemoCapture::Local(World,Target), P)) continue;
         P = P * Size / FVector2D(X,Y);
         if (P.X < 0 || P.X > Size.X || P.Y < 0 || P.Y > Size.Y) continue;
-        if (Placed.ContainsByPredicate([&](FVector2D V){return FMath::Abs(P.X-V.X)<150 && FMath::Abs(P.Y-V.Y)<28;})) continue;
-        Placed.Add(P);
+        const auto Tint = FLinearColor::MakeFromHSV8(uint8(GetTypeHash(N.Category)),160,255);
+        const FString Category = WorldMemoWidgets::Label(N.Category);
+        const FString Title = Category.IsEmpty() ? WorldMemoWidgets::Label(TEXT("General")) : Category.Left(18);
+        const FString Value = FString::Printf(TEXT("%s   /   %.0f m"),*Title,Distance);
+        const double Offset = P.Y>Height+12. ? -11. : Height+11.;
+        if (!Label(P+FVector2D(0,Offset),Value,Tint)) continue;
+        Box(Z,P-FVector2D(7,7),14,14,Back);
+        Box(Z+1,P-FVector2D(4,4),8,8,Tint);
         ++Count;
         const double Delta = (P-Size*.5).SizeSquared();
         if (Delta < Nearest) { Nearest = Delta; Selected = N.Id; }
-        const auto Tint = FLinearColor::MakeFromHSV8(uint8(GetTypeHash(N.Category)),160,255);
-        const FVector2D LabelPos(FMath::Clamp(P.X-75.,0.,FMath::Max(0.,Size.X-150.)),
-            FMath::Clamp(P.Y-26.,0.,FMath::Max(0.,Size.Y-25.)));
-        Text(LabelPos, FString::Printf(TEXT("%s  %.0f m"), *WorldMemoWidgets::Label(N.Category).Left(12), Distance), Tint, 150);
-    }
-    if (Goal.IsSet())
-    {
-        const FVector D = Goal->InspectionOrigin() - Camera;
-        const double Angle = FRotator::NormalizeAxis(D.Rotation().Yaw-Facing.Yaw);
-        const FString Word = FMath::Abs(Angle) < 6 ? TEXT("^") : Angle < 0 ? TEXT("<<") : TEXT(">>");
-        Text({Size.X*.5-103,32}, FString::Printf(TEXT("%s   %.1f m    %.0f°    Z %+.1f m"),
-            *Word, D.Size()*.01, FMath::Abs(Angle), D.Z*.01), FLinearColor(.15f,.92f,.65f), 206);
     }
     return Z + 2;
 }

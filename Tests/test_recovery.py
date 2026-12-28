@@ -33,6 +33,26 @@ class Recovery(unittest.TestCase):
         space.start()
         self.addCleanup(space.stop)
 
+    def test_indexed_store_consistency(self):
+        with sqlite3.connect(self.file) as db:
+            db.executescript("PRAGMA user_version=2; CREATE TABLE marker_points(id PRIMARY KEY,map,x,y,z)")
+            note = json.loads(db.execute("SELECT payload FROM notes").fetchone()[0])
+            db.execute("INSERT INTO marker_points VALUES(?,?,?,?,?)", (note["id"],note["map"],*note["player"]))
+        db.close()
+        self.assertEqual(recover.recover(self.store, self.dest), (1, 1, 0))
+        with sqlite3.connect(self.file) as db:
+            db.execute("UPDATE marker_points SET z=z+500")
+        db.close()
+        with self.assertRaisesRegex(ValueError,"marker index mismatch"):
+            recover.recover(self.store, self.root/"second")
+
+    def test_unknown_version(self):
+        with sqlite3.connect(self.file) as db:
+            db.execute("PRAGMA user_version=10")
+        db.close()
+        with self.assertRaisesRegex(ValueError,"unknown database version"):
+            recover.recover(self.store, self.dest)
+
     def test_new_location_only(self):
         before = self.file.read_bytes()
         self.assertEqual(recover.recover(self.store, self.dest), (1, 1, 0))
