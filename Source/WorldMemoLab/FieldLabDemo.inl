@@ -33,11 +33,12 @@ bool FRun::Demo()
         Focus.Category=TEXT("Architecture");Focus.Severity=2;Focus.Tags={TEXT("courtyard")};
         Memo->SaveMemo(Focus);
     }
+    const FRotator Footing = (FVector(80.,790.,26.)-(Start+FVector(445.,95.,0))).Rotation();
     if (F>=Rate*10 && F<Rate*14)
     {
         double T = double(F-Rate*10)/(Rate*4-1);
         T=T*T*(3.-2.*T);
-        PC->SetControlRotation(FRotator(0.,35.*T,0));
+        PC->SetControlRotation(FRotator(Footing.Pitch*T,Footing.Yaw*T,0));
         PC->GetPawn()->SetActorLocation(Start+FVector(185+260*T,95*T,0));
     }
     if (F==Rate*14) {GameFocus();Key(EKeys::F8);}
@@ -45,14 +46,16 @@ bool FRun::Demo()
     if (F==Rate*19) Key(EKeys::Enter,true);
     if (F==Rate*20 && Memo->IsNotebookOpen()) return true;
     if (F==Rate*20) {GameFocus();Key(EKeys::F7);}
-    if (F>=Rate*23 && F<Rate*23+5) Type(One.Mid(F-Rate*23,1));
+    const FString SearchWord = TEXT("sphere");
+    if (F>=Rate*23 && F<Rate*23+SearchWord.Len()) Type(SearchWord.Mid(F-Rate*23,1));
     if (F==Rate*24) Key(EKeys::Enter);
     if (F==Rate*28) Memo->CloseNotebook();
     if (F==Rate*29) {Memo->NavigateToMemo(FirstId);Memo->SetMarkersVisible(true);}
     if (F>=Rate*29 && F<Rate*32)
     {
         double T = double(F-Rate*29)/(Rate*3-1);
-        PC->SetControlRotation(FRotator(-5,35-39*T,0));
+        T=T*T*(3.-2.*T);
+        PC->SetControlRotation(FRotator(FMath::Lerp(Footing.Pitch,-5.,T),FMath::Lerp(Footing.Yaw,-4.,T),0));
     }
     if (F==Rate*33) {Memo->ClearNavigation();Memo->SetMarkersVisible(false);Memo->Revisit(FirstId,true);}
     if (F==Rate*36) Memo->EndCameraPreview();

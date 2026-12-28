@@ -12,6 +12,7 @@ class AFieldLabMode : public AGameModeBase
 public:
     AFieldLabMode();
     virtual void InitGame(const FString& Map, const FString& Options, FString& Error) override;
+    virtual void RestartPlayer(AController* NewPlayer) override;
     virtual void StartPlay() override;
     virtual AActor* ChoosePlayerStart_Implementation(AController* Player) override;
 

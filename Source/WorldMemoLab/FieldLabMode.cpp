@@ -12,6 +12,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
+#include "GameFramework/Controller.h"
 #include "GameFramework/DefaultPawn.h"
 #include "GameFramework/PlayerStart.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -37,6 +38,15 @@ void AFieldLabMode::InitGame(const FString& Map, const FString& Options, FString
 AActor* AFieldLabMode::ChoosePlayerStart_Implementation(AController* Player)
 {
     return IsValid(CourtStart) ? CourtStart.Get() : Super::ChoosePlayerStart_Implementation(Player);
+}
+
+void AFieldLabMode::RestartPlayer(AController* NewPlayer)
+{
+    Super::RestartPlayer(NewPlayer);
+    // The flying pawn's editor sphere is also visible from an external viewpoint.
+    // Hide this sample mesh only. Leave collision, movement and host projects alone.
+    if (auto* Fly = NewPlayer ? Cast<ADefaultPawn>(NewPlayer->GetPawn()) : nullptr)
+        if (auto* Mesh = Fly->GetMeshComponent()) Mesh->SetHiddenInGame(true);
 }
 
 void AFieldLabMode::StartPlay()

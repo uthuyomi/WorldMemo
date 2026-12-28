@@ -98,8 +98,9 @@ int32 SMemoMarkers::OnPaint(const FPaintArgs&, const FGeometry& G, const FSlateR
     };
     auto Label = [&](FVector2D Centre, const FString& Value, FLinearColor Accent)
     {
-        const FVector2D TextSize = Measure->Measure(FStringView(Value),Font);
-        const double Width = TextSize.X + 40.;
+        const float LayoutScale = FMath::Max(.1f,G.GetAccumulatedLayoutTransform().GetScale());
+        const FVector2D TextSize = FVector2D(Measure->Measure(FStringView(Value),Font,LayoutScale))/LayoutScale;
+        const double Width = TextSize.X + 46.;
         const FVector2D P(FMath::Clamp(Centre.X-Width*.5,0.,FMath::Max(0.,Size.X-Width)),
             FMath::Clamp(Centre.Y-Height,0.,FMath::Max(0.,Size.Y-Height)));
         const FBox2D Bounds(P-FVector2D(4,4),P+FVector2D(Width+4,Height+4));

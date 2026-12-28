@@ -2,6 +2,7 @@
 """Read a completed sample run and verify the persisted files outside Unreal Engine."""
 import argparse
 import csv
+import hashlib
 import json
 from pathlib import Path
 import sqlite3
@@ -51,6 +52,43 @@ def check_export(directory):
     require(len(rows) == 1 and rows[0]["body"] == note["body"]
             and json.loads(rows[0]["recordJson"]) == note, "CSV round trip")
     return note
+
+
+def recovery_snapshot(root):
+    """Compare the full logical store, including trash, media and revision history."""
+    base = root / "data" / PROJECT
+    dbfile = (base/"worldmemo.sqlite").resolve(strict=True)
+    for suffix in ("-journal", "-wal"):
+        sidecar = Path(str(dbfile)+suffix)
+        require(not sidecar.exists() or not sidecar.stat().st_size, "active or interrupted store")
+    db = sqlite3.connect(dbfile.as_uri()+"?mode=ro&immutable=1", uri=True)
+    try:
+        db.execute("PRAGMA trusted_schema=OFF")
+        require(db.execute("PRAGMA quick_check").fetchall()==[("ok",)], "integrity")
+        require(db.execute("PRAGMA user_version").fetchone()==(2,), "store format")
+        require(db.execute("SELECT project FROM settings").fetchall()==[(PROJECT,)], "test project")
+        require(db.execute("SELECT count(*) FROM notes WHERE trash=0").fetchone()==(1,), "fixture")
+        require(not db.execute("SELECT name FROM sqlite_master WHERE name='scratch'").fetchone(),
+                "uncommitted table survived")
+        recover.check_marker_index(db)
+        records = tuple(db.execute("SELECT * FROM notes ORDER BY id"))
+        markers = tuple(db.execute("SELECT * FROM marker_points ORDER BY id"))
+        media = tuple(db.execute("SELECT * FROM media ORDER BY path"))
+    finally:
+        db.close()
+    photos = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (base/"images").iterdir()
+              if p.is_file() and not p.is_symlink()}
+    require(photos, "missing test photos")
+    return records, markers, media, photos
+
+
+def check_recovery(original, recovered):
+    require(original.resolve()!=recovered.resolve(), "expected separate test runs")
+    check_messages(original/"record"/"result.txt", ["export", "undo restores attachment"])
+    check_messages(recovered/"reopen"/"result.txt", ["restart"])
+    before = recovery_snapshot(original)
+    require(before == recovery_snapshot(recovered), "recovered data does not match original")
+    print(f"PASS restart, {len(before[0])} records including trash, {len(before[3])} photos, marker and media tables")
 
 
 def check_run(root, reopen):
@@ -106,9 +144,14 @@ def check_run(root, reopen):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_directory", type=Path, help="the sample Lab/<32-digit run id> folder after exit")
-    parser.add_argument("--without-reopen", action="store_true", help="skip the second process result")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--recovered-from", type=Path, help="compare a recovered run to its original record run")
+    mode.add_argument("--without-reopen", action="store_true", help="skip the second process result")
     args = parser.parse_args()
     try:
-        check_run(args.run_directory, not args.without_reopen)
+        if args.recovered_from:
+            check_recovery(args.recovered_from, args.run_directory)
+        else:
+            check_run(args.run_directory, not args.without_reopen)
     except (OSError, ValueError, IndexError, KeyError, TypeError, sqlite3.Error, zipfile.BadZipFile) as problem:
         sys.exit("Lab file check failed: "+str(problem))
