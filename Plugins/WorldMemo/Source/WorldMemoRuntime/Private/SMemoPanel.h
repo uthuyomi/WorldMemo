@@ -44,7 +44,8 @@ private:
     bool bJapanese = false;
     bool bConfirmLeave = false;
     bool bDirty = false;
-    int32 Generation = 0;
+    int32 Generation = 0, FocusAttempts = 0;
+    EActiveTimerReturnType InitialFocus(double, float);
 
     FString L(const TCHAR* English, const TCHAR* Japanese) const;
     FSlateFontInfo Font(int32 Size, bool bBold = false) const;

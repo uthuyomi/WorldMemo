@@ -23,6 +23,9 @@
 #include "Misc/Paths.h"
 #include "RenderTimer.h"
 #include "Widgets/SViewport.h"
+#if WITH_EDITOR
+#include "ShaderCompiler.h"
+#endif
 
 namespace FieldLabChecks
 {
@@ -107,6 +110,10 @@ struct FRun
         const double Now = FPlatformTime::Seconds();
         if (Now-Began > 210) { Mark(TEXT("timeout"),false);return Finish(); }
         if (Now<Next || !Bind()) return true;
+#if WITH_EDITOR
+        if (!Step && !MovieFrame && GShaderCompilingManager && GShaderCompilingManager->IsCompiling() && Now-Began<100)
+            return true;
+#endif
         if (Mode==TEXT("bench")) return Bench(Now);
         if (Mode==TEXT("demo")) return Demo();
         FWorldMemoStore Db;
@@ -278,7 +285,7 @@ void RunFieldLabChecks(UWorld* W)
         ? EWorldMemoLanguage::Japanese : EWorldMemoLanguage::English;
     Config->bLightTheme=FParse::Param(FCommandLine::Get(),TEXT("LightNotes"));
     State->Began=FPlatformTime::Seconds();
-    State->Next=State->Began+3.5;
+    State->Next=State->Began+4.5;
     FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([State](float Dt){return State->Tick(Dt);}));
 }
 #endif

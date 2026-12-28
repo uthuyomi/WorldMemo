@@ -13,8 +13,11 @@ public:
     AFieldLabMode();
     virtual void InitGame(const FString& Map, const FString& Options, FString& Error) override;
     virtual void StartPlay() override;
+    virtual AActor* ChoosePlayerStart_Implementation(AController* Player) override;
 
 private:
+    UPROPERTY()
+    TObjectPtr<AActor> CourtStart;
     UPROPERTY()
     TObjectPtr<UStaticMesh> Cube;
     UPROPERTY()

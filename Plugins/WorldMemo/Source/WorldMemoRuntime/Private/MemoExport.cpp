@@ -149,7 +149,7 @@ bool FWorldMemoStore::Export(const TArray<FWorldMemo>& Notes, FString& Directory
     for (const auto& Note : Notes)
     {
         FWorldMemo Valid;
-        if (!WorldMemoJson::Read(WorldMemoJson::Write(Note), Valid) || Note.Project != Impl->Project)
+        if (!WorldMemoJson::Read(WorldMemoJson::Write(Note), Valid) || !Note.Project.Equals(Impl->Project, ESearchCase::CaseSensitive))
             return Impl->Fail(TEXT("invalid"));
         if (&Note != &Notes[0]) Json.AppendChar(',');
         const FString Encoded = Encode(Note);
@@ -206,9 +206,10 @@ bool FWorldMemoStore::Import(const FString& File, int32& Added, int32& Duplicate
     {
         FWorldMemo N;
         if (!V || V->Type != EJson::Object || !WorldMemoJson::Read(V->AsObject(), N)
-            || N.Project != I.Project) return I.Fail(TEXT("record"));
+            || !N.Project.Equals(I.Project, ESearchCase::CaseSensitive)) return I.Fail(TEXT("record"));
         Batch.Add(MoveTemp(N));
     }
+    FScopeLock Guard(&I.Shared.Gate);
     if (!I.Sql(TEXT("BEGIN IMMEDIATE"))) return I.Fail(TEXT("busy"));
     int32 NewCount = 0;
     for (auto& N : Batch)

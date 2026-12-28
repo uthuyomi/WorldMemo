@@ -13,6 +13,30 @@ using EMemoStep = ESQLitePreparedStatementStepResult;
 
 namespace WorldMemoStorage
 {
+static FCriticalSection RegistryGate;
+static TMap<FString,TUniquePtr<FMemoConnection>> Registry;
+
+static FString Canonical(const FString& Directory)
+{
+    if (Directory.IsEmpty()) return {};
+    FString Result = FPaths::ConvertRelativePathToFull(Directory);
+    FPaths::NormalizeDirectoryName(Result);
+    FPaths::CollapseRelativeDirectories(Result);
+#if PLATFORM_WINDOWS
+    Result.ToLowerInline();
+#endif
+    return Result;
+}
+
+static FMemoConnection& Acquire(const FString& Key)
+{
+    FScopeLock Guard(&RegistryGate);
+    auto& Slot = Registry.FindOrAdd(Key);
+    if (!Slot) Slot = MakeUnique<FMemoConnection>();
+    ++Slot->Users;
+    return *Slot;
+}
+
 static bool SafeKey(const FString& Value)
 {
     if (Value.IsEmpty() || Value.Len() > 128) return false;
@@ -35,6 +59,16 @@ static bool DiskRoom(const FString& Path, int64 Bytes)
     return !FPlatformMisc::GetDiskTotalAndFreeSpace(*Path, Total, Free)
         || (Free > uint64(Bytes) + 8 * 1024 * 1024);
 }
+}
+
+FWorldMemoStore::FImpl::FImpl(const FString& Directory)
+    : Key(WorldMemoStorage::Canonical(Directory)), Shared(WorldMemoStorage::Acquire(Key)), DB(Shared.DB)
+{}
+
+FWorldMemoStore::FImpl::~FImpl()
+{
+    FScopeLock Guard(&WorldMemoStorage::RegistryGate);
+    if (--Shared.Users == 0) WorldMemoStorage::Registry.Remove(Key);
 }
 
 FWorldMemoStore::FWorldMemoStore() : Impl(MakeUnique<FImpl>()) {}
@@ -61,20 +95,23 @@ FString FWorldMemoStore::DefaultRoot()
 bool FWorldMemoStore::OpenDefault()
 {
     const auto* Config = GetDefault<UWorldMemoSettings>();
-    return Config->Active() && Open(DefaultRoot(), ProjectKey(), Config->QuotaMiB);
+    if (!Config->Active()) { Impl->bReady = false; return Impl->Fail(TEXT("disabled")); }
+    return Open(DefaultRoot(), ProjectKey(), Config->QuotaMiB);
 }
 
 bool FWorldMemoStore::Open(const FString& Directory, const FString& Project, int32 QuotaMiB)
 {
     Impl->bReady = false;
     if (Directory.IsEmpty() || !WorldMemoStorage::SafeKey(Project)) return false;
-    Impl = MakeUnique<FImpl>();
+    auto Next = MakeUnique<FImpl>(Directory);
+    Next->Path = FPaths::ConvertRelativePathToFull(Directory);
+    Next->Project = Project;
+    Impl = MoveTemp(Next);
     auto& I = *Impl;
-    I.Path = FPaths::ConvertRelativePathToFull(Directory);
-    I.Project = Project;
+    FScopeLock Guard(&I.Shared.Gate);
     I.Quota = int64(FMath::Clamp(QuotaMiB, 8, 65536)) * 1024 * 1024;
-    if (!IFileManager::Get().MakeDirectory(*I.Path, true)
-        || !I.DB.Open(*(I.Path / TEXT("worldmemo.sqlite")))) return I.Fail(TEXT("open"));
+    if (!I.DB.IsValid() && (!IFileManager::Get().MakeDirectory(*I.Path, true)
+        || !I.DB.Open(*(I.Path / TEXT("worldmemo.sqlite"))))) return I.Fail(TEXT("open"));
     int32 Version = -1;
     if (!I.Sql(TEXT("PRAGMA busy_timeout=750")) || !I.Sql(TEXT("PRAGMA trusted_schema=OFF"))
         || !I.Sql(TEXT("PRAGMA synchronous=FULL")) || !I.DB.GetUserVersion(Version)
@@ -96,7 +133,7 @@ bool FWorldMemoStore::Open(const FString& Directory, const FString& Project, int
     FSQLitePreparedStatement Check(I.DB, TEXT("SELECT project FROM settings"));
     FString Stored;
     if (Check.Step() != EMemoStep::Row || !Check.GetColumnValueByIndex(0, Stored)
-        || Stored != Project || Check.Step() != EMemoStep::Done)
+        || !Stored.Equals(I.Project, ESearchCase::CaseSensitive) || Check.Step() != EMemoStep::Done)
         return I.Fail(TEXT("project"));
     I.bReady = true;
     return true;
@@ -122,7 +159,7 @@ bool FWorldMemoStore::FImpl::HasRoom(int64 Extra)
 bool FWorldMemoStore::FImpl::Write(FWorldMemo& N, bool bImport)
 {
     if (N.Project.IsEmpty()) N.Project = Project;
-    if (N.Project != Project || N.Revision < 0 || N.Revision >= MAX_int32 - 1) return Fail(TEXT("project"));
+    if (!N.Project.Equals(Project, ESearchCase::CaseSensitive) || N.Revision < 0 || N.Revision >= MAX_int32 - 1) return Fail(TEXT("project"));
     const int32 Previous = N.Revision;
     if (!bImport)
     {
@@ -163,6 +200,7 @@ bool FWorldMemoStore::FImpl::Write(FWorldMemo& N, bool bImport)
 bool FWorldMemoStore::Put(FWorldMemo& Note)
 {
     auto& I = *Impl;
+    FScopeLock Guard(&I.Shared.Gate);
     I.Message.Reset();
     if (!I.bReady || !I.Sql(TEXT("BEGIN IMMEDIATE"))) return I.Fail(TEXT("busy"));
     FWorldMemo Copy = Note;
@@ -174,30 +212,39 @@ bool FWorldMemoStore::Put(FWorldMemo& Note)
 bool FWorldMemoStore::Find(const FString& Id, FWorldMemo& Note, bool bTrash)
 {
     if (!Impl->bReady) return false;
+    FScopeLock Guard(&Impl->Shared.Gate);
     FSQLitePreparedStatement Get(Impl->DB, TEXT("SELECT payload FROM notes WHERE id=? AND trash=?"));
     FString Payload;
-    return Get.SetBindingValueByIndex(1, Id) && Get.SetBindingValueByIndex(2, int32(bTrash))
-        && Get.Step() == EMemoStep::Row && Get.GetColumnValueByIndex(0, Payload) && Decode(Payload, Note)
-        && Note.Project == Impl->Project && Note.Id == Id;
+    FWorldMemo Loaded;
+    if (!Get.SetBindingValueByIndex(1, Id) || !Get.SetBindingValueByIndex(2, int32(bTrash))
+        || Get.Step() != EMemoStep::Row || !Get.GetColumnValueByIndex(0, Payload) || !Decode(Payload, Loaded)
+        || !Loaded.Project.Equals(Impl->Project, ESearchCase::CaseSensitive) || Loaded.Id != Id) return false;
+    Note = MoveTemp(Loaded);
+    return true;
 }
 
 bool FWorldMemoStore::Trash(const FWorldMemo& N, bool bRestore)
 {
     auto& I = *Impl;
-    if (!I.bReady || N.Project != I.Project) return false;
+    if (!I.bReady || !N.Project.Equals(I.Project, ESearchCase::CaseSensitive)) return false;
+    FScopeLock Guard(&I.Shared.Gate);
     FSQLitePreparedStatement St(I.DB, TEXT("UPDATE notes SET trash=? WHERE id=? AND rev=? AND trash=?"));
     if (!St.SetBindingValueByIndex(1, int32(!bRestore)) || !St.SetBindingValueByIndex(2, N.Id)
         || !St.SetBindingValueByIndex(3, N.Revision) || !St.SetBindingValueByIndex(4, int32(bRestore))
         || !St.Execute()) return I.Fail(TEXT("write"));
-    FWorldMemo Check;
-    return Find(N.Id, Check, !bRestore) && Check.Revision == N.Revision;
+    FSQLitePreparedStatement Changed(I.DB, TEXT("SELECT changes()"));
+    int32 Count = 0;
+    return (Changed.Step() == EMemoStep::Row && Changed.GetColumnValueByIndex(0,Count) && Count == 1)
+        || I.Fail(TEXT("conflict"));
 }
 
 bool FWorldMemoStore::Undo(const FWorldMemo& N)
 {
     if (!Impl->bReady) return false;
+    if (!N.Project.Equals(Impl->Project, ESearchCase::CaseSensitive)) return false;
     FWorldMemo Old;
     {
+        FScopeLock Guard(&Impl->Shared.Gate);
         FSQLitePreparedStatement Get(Impl->DB, TEXT("SELECT previous FROM notes WHERE id=? AND rev=? AND trash=0"));
         FString Payload;
         if (!Get.SetBindingValueByIndex(1, N.Id) || !Get.SetBindingValueByIndex(2, N.Revision)
@@ -231,6 +278,7 @@ bool FWorldMemoStore::Query(const FWorldMemoQuery& F, TArray<FWorldMemo>& Out, i
         for (int32 A = 0; A < Args.Num(); ++A) if (!S.SetBindingValueByIndex(2 + A, Args[A])) return false;
         return true;
     };
+    FScopeLock Guard(&I.Shared.Gate);
     FSQLitePreparedStatement Count(I.DB, *(TEXT("SELECT count(*)") + Where));
     if (!Bind(Count) || Count.Step() != EMemoStep::Row || !Count.GetColumnValueByIndex(0, Total)) return I.Fail(TEXT("query"));
     FString Sort = TEXT("updated DESC,id");
@@ -262,10 +310,13 @@ bool FWorldMemoStore::Backup(FString& File)
     if (!Impl->bReady) return false;
     File = Root() / TEXT("backups") / (NewId() + TEXT(".sqlite"));
     if (!IFileManager::Get().MakeDirectory(*FPaths::GetPath(File), true)) return false;
+    FScopeLock Guard(&Impl->Shared.Gate);
     FSQLitePreparedStatement Snapshot(Impl->DB, TEXT("VACUUM INTO ?"));
     FSQLiteDatabase Test;
-    return Snapshot.SetBindingValueByIndex(1, File) && Snapshot.Execute()
-        && Test.Open(*File, ESQLiteDatabaseOpenMode::ReadOnly) && Test.PerformQuickIntegrityCheck();
+    if (!Snapshot.SetBindingValueByIndex(1, File) || !Snapshot.Execute()
+        || !Test.Open(*File, ESQLiteDatabaseOpenMode::ReadOnly)) return false;
+    const bool bVerified = Test.PerformQuickIntegrityCheck();
+    return Test.Close() && bVerified;
 }
 
 bool FWorldMemoStore::SaveImage(const FString& Relative, const TArray64<uint8>& Bytes)
@@ -277,6 +328,7 @@ bool FWorldMemoStore::SaveImage(const FString& Relative, const TArray64<uint8>& 
     const FString Stage = Target + TEXT(".") + NewId() + TEXT(".part");
     if (!FS.MakeDirectory(*FPaths::GetPath(Target), true) || FS.FileExists(*Target)
         || !WorldMemoStorage::DiskRoom(I.Path, Bytes.Num())) return false;
+    FScopeLock Guard(&I.Shared.Gate);
     bool bMoved = false;
     bool bOk = FFileHelper::SaveArrayToFile(Bytes, *Stage, &FS, FILEWRITE_NoReplaceExisting)
         && FS.FileSize(*Stage) == Bytes.Num() && I.Sql(TEXT("BEGIN IMMEDIATE"));

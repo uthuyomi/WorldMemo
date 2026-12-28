@@ -1,11 +1,57 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "WorldMemoStore.h"
+#include "Async/Async.h"
 #include "WorldMemoSubsystem.h"
 #include "HAL/FileManager.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "UObject/Class.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWorldMemoOverlappingStores, "WorldMemo.Storage.OverlappingStores",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FWorldMemoOverlappingStores::RunTest(const FString&)
+{
+    const FString Root = FPaths::ProjectSavedDir() / TEXT("Automation/WorldMemo") / FWorldMemoStore::NewId();
+    FWorldMemoStore View;
+    if (!TestTrue(TEXT("Open view"), View.Open(Root,TEXT("Same")))) return false;
+    FWorldMemo Existing;
+    Existing.Body = TEXT("Existing");
+    if (!View.Put(Existing)) return false;
+
+    auto Writer = [Root, Existing]()
+    {
+        FWorldMemoStore Other;
+        if (!Other.Open(FPaths::ConvertRelativePathToFull(Root), TEXT("Same"))) return false;
+        for (int32 N=0; N<8; ++N)
+        {
+            FWorldMemo Row;
+            Row.Body = TEXT("Inserted on worker");
+            if (!Other.Put(Row)) return false;
+        }
+        FWorldMemo Changed = Existing;
+        Changed.Body = TEXT("Revised once");
+        return Other.Put(Changed);
+    };
+    auto First = Async(EAsyncExecution::Thread, Writer);
+    auto Second = Async(EAsyncExecution::Thread, Writer);
+    const bool A = First.Get(), B = Second.Get();
+    TestTrue(TEXT("Single winning revision"), A != B);
+    FWorldMemoQuery Query;
+    TArray<FWorldMemo> Page;
+    int32 Total = 0;
+    TestTrue(TEXT("Query overlapping stores"), View.Query(Query, Page, Total));
+    TestEqual(TEXT("Two independent writers"), Total, 17);
+    TestTrue(TEXT("Read by alias"), View.Find(Existing.Id,Existing));
+    TestEqual(TEXT("One edit committed"), Existing.Revision, 2);
+    FWorldMemoStore Wrong;
+    TestFalse(TEXT("Case-sensitive project identity"), Wrong.Open(Root,TEXT("same")));
+    TestTrue(TEXT("Trash once"), View.Trash(Existing));
+    TestFalse(TEXT("No stale deletion"), View.Trash(Existing));
+    TestTrue(TEXT("Restore"), View.Trash(Existing,true));
+    return true;
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWorldMemoStorageTest, "WorldMemo.Storage.RoundTrip",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

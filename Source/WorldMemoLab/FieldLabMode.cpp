@@ -29,7 +29,12 @@ AFieldLabMode::AFieldLabMode()
 void AFieldLabMode::InitGame(const FString& Map, const FString& Options, FString& Error)
 {
     Super::InitGame(Map, Options, Error);
-    GetWorld()->SpawnActor<APlayerStart>(FVector(-980, 0, 155), FRotator(-4, 0, 0));
+    CourtStart = GetWorld()->SpawnActor<APlayerStart>(FVector(-980, 0, 155), FRotator(0, 0, 0));
+}
+
+AActor* AFieldLabMode::ChoosePlayerStart_Implementation(AController* Player)
+{
+    return IsValid(CourtStart) ? CourtStart.Get() : Super::ChoosePlayerStart_Implementation(Player);
 }
 
 void AFieldLabMode::StartPlay()

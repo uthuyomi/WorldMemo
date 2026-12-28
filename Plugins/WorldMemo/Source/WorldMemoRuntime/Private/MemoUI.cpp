@@ -151,6 +151,9 @@ void SMemoPanel::Construct(const FArguments&, FWorldMemoPanelActions InActions, 
         .BorderBackgroundColor(FLinearColor(.001f,.004f,.012f,Actions.bEditor ? 1.f : bQuick ? .14f : .52f))
         .OnMouseButtonDown_Lambda([this](const FGeometry&,const FPointerEvent&){Focus();return FReply::Handled();})[Scaled] ];
     if (!bQuick) Load(InitialId);
+    // A newly attached viewport overlay may not have an arranged Slate path yet.
+    // Retry during layout and stop as soon as the user has focus in the sheet.
+    RegisterActiveTimer(0.f,FWidgetActiveTimerDelegate::CreateSP(this,&SMemoPanel::InitialFocus));
 }
 
 TSharedRef<SWidget> SMemoPanel::Quick()
@@ -177,6 +180,13 @@ TSharedRef<SWidget> SMemoPanel::Quick()
             + SHorizontalBox::Slot().AutoWidth()[Button(L(TEXT("Cancel   Esc"),TEXT("取消   Esc")), [this](){Close();})]
             + SHorizontalBox::Slot().AutoWidth().Padding(9,0,0,0)
             [Button(L(TEXT("Save   Ctrl+Enter"),TEXT("保存   Ctrl+Enter")), [this](){Save();},true)] ];
+}
+
+EActiveTimerReturnType SMemoPanel::InitialFocus(double, float)
+{
+    if (!HasFocusedDescendants()) Focus();
+    return HasFocusedDescendants() || ++FocusAttempts >= 4
+        ? EActiveTimerReturnType::Stop : EActiveTimerReturnType::Continue;
 }
 
 void SMemoPanel::Focus()

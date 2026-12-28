@@ -170,7 +170,7 @@ bool Read(const TSharedPtr<FJsonObject>& O, FWorldMemo& Out)
     FGuid Parsed;
     FDateTime Created, Updated;
     if (N.Id.Len() != 32 || !FGuid::ParseExact(N.Id, EGuidFormats::Digits, Parsed) || !Parsed.IsValid()
-        || Parsed.ToString(EGuidFormats::Digits).ToLower() != N.Id || N.Project.IsEmpty()
+        || !Parsed.ToString(EGuidFormats::Digits).ToLower().Equals(N.Id, ESearchCase::CaseSensitive) || N.Project.IsEmpty()
         || N.Body.TrimStartAndEnd().IsEmpty() || !N.CreatedUtc.EndsWith(TEXT("Z")) || !N.UpdatedUtc.EndsWith(TEXT("Z"))
         || !FDateTime::ParseIso8601(*N.CreatedUtc, Created) || !FDateTime::ParseIso8601(*N.UpdatedUtc, Updated)
         || Updated < Created) return false;
@@ -209,5 +209,5 @@ bool FWorldMemoStore::ValidImage(const FString& Relative)
     return Relative.Len() == 43 && Relative.StartsWith(TEXT("images/"), ESearchCase::CaseSensitive)
         && (Relative.EndsWith(TEXT(".png"), ESearchCase::CaseSensitive) || Relative.EndsWith(TEXT(".jpg"), ESearchCase::CaseSensitive))
         && FGuid::ParseExact(Relative.Mid(7, 32), EGuidFormats::Digits, Id) && Id.IsValid()
-        && Relative.Mid(7, 32) == Id.ToString(EGuidFormats::Digits).ToLower();
+        && Relative.Mid(7, 32).Equals(Id.ToString(EGuidFormats::Digits).ToLower(), ESearchCase::CaseSensitive);
 }

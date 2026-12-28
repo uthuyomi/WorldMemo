@@ -16,7 +16,7 @@ bool FRun::Demo()
     {
         double T = double(F)/(Rate*4-1);
         T = T*T*(3.-2.*T);
-        PC->SetControlRotation(FRotator(-5,20*(1.-T),0));
+        PC->SetControlRotation(FRotator(0,20*(1.-T),0));
         PC->GetPawn()->SetActorLocation(Start+FVector(T*185,0,0));
     }
     if (F==Rate*4) Key(EKeys::F8);
@@ -35,7 +35,7 @@ bool FRun::Demo()
     {
         double T = double(F-Rate*10)/(Rate*4-1);
         T=T*T*(3.-2.*T);
-        PC->SetControlRotation(FRotator(-5.,35.*T,0));
+        PC->SetControlRotation(FRotator(0.,35.*T,0));
         PC->GetPawn()->SetActorLocation(Start+FVector(185+260*T,95*T,0));
     }
     if (F==Rate*14) {GameFocus();Key(EKeys::F8);}

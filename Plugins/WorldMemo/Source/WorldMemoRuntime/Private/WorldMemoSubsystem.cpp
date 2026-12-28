@@ -270,7 +270,7 @@ public:
             if (auto SlateUser = S->User->GetSlateUser())
             {
                 FSlateApplication::Get().ReleaseAllPointerCapture(SlateUser->GetUserIndex());
-                FSlateApplication::Get().GetPlatformCursor()->Lock(nullptr);
+                if (auto Cursor = FSlateApplication::Get().GetPlatformCursor()) Cursor->Lock(nullptr);
             }
             WorldMemoWidgets::Focus(S->Panel);
         });

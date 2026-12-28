@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 #include "WorldMemoTypes.h"
 
-/** A single-threaded connection. Construct on the thread doing the work. */
+/** One store per caller. Connections to the same file are serialized within this process. */
 class WORLDMEMORUNTIME_API FWorldMemoStore
 {
 public:
