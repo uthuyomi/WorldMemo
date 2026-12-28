@@ -12,10 +12,10 @@ class SourcePackages(unittest.TestCase):
     def test_path_approval(self):
         for name in ("README.md", "Content/.gitkeep", "Plugins/WorldMemo/WorldMemo.uplugin",
                      "Plugins/WorldMemo/Resources/Icon128.png", "Docs/media/quick-ja.png",
-                     "Docs/measurements/windows.csv", "Tests/test_tools.py"):
+                     "Docs/measurements/windows.csv", "Tools/Measure-Gpu.ps1", "Tests/test_tools.py"):
             package.check_path(name)
         for name in ("../README.md", "/Docs/unsafe.md", "Docs/../secret.txt", "Docs/any.png",
-                     "Docs/Saved/log.txt", "Plugins/Other/Source/x.cpp", "Tools/.env",
+                     "Docs/Saved/log.txt", "Plugins/Other/Source/x.cpp", "Tools/.env", "Tools/unexpected.ps1",
                      "Content/map.umap", "Tests/record.sqlite", "Config//local.ini",
                      "Plugins/WorldMemo/Intermediate/temp.cpp", "Docs/path./x.md", "Tools/app.dll"):
             with self.subTest(name=name), self.assertRaises(ValueError):

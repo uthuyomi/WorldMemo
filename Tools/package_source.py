@@ -35,7 +35,7 @@ def check_path(name):
             or path.is_absolute() or str(path) != name or any(not bit.rstrip(". ") or
             bit != bit.rstrip(". ") or bit.lower() in OMIT for bit in path.parts):
         raise ValueError("unexpected source path " + repr(name))
-    if name in ROOT_FILES or name == "Content/.gitkeep":
+    if name in ROOT_FILES or name in {"Content/.gitkeep", "Tools/Measure-Gpu.ps1"}:
         return
     if path.parts[0] not in DIRECTORIES or path.suffix.lower() not in SUFFIXES:
         raise ValueError("review an unexpected source file " + name)
